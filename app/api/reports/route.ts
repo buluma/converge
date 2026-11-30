@@ -3,6 +3,7 @@ import { prisma } from "@/src/lib/db";
 import { requireRedmineClient } from "@/src/lib/auth";
 import {
   endOfReportDay,
+  formatReportDateOnly,
   getEffectiveReportDateWindow,
   parseReportDateOnly,
   startOfReportDay,
@@ -35,10 +36,6 @@ function parseDays(value: string | null): number {
   return Math.min(parsed, 365);
 }
 
-function dayKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
 function buildDaySeries(rawEntries: { day: string; value: number }[], windowStart: Date, windowEnd: Date) {
   const map = new Map<string, number>();
   for (const e of rawEntries) {
@@ -48,7 +45,7 @@ function buildDaySeries(rawEntries: { day: string; value: number }[], windowStar
   const cursor = startOfReportDay(windowStart);
   const end = startOfReportDay(windowEnd);
   while (cursor.getTime() <= end.getTime()) {
-    const key = dayKey(cursor);
+    const key = formatReportDateOnly(cursor);
     out.push({ key, value: map.get(key) ?? 0 });
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -323,12 +320,12 @@ export async function GET(request: Request) {
 
     // Helper: group by day
     const journalDayEntries = journalsByDay.map(j => ({
-      day: dayKey(j.createdOnRemote),
+      day: formatReportDateOnly(j.createdOnRemote),
       value: j._count.id,
     }));
 
     const timeDayEntries = timeEntriesByDay.map(t => ({
-      day: dayKey(t.spentOn),
+      day: formatReportDateOnly(t.spentOn),
       value: Number((t._sum.hours ?? 0).toFixed(1)),
     }));
 
