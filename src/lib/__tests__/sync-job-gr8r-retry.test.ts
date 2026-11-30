@@ -33,6 +33,7 @@ const {
 vi.mock("@/src/lib/db", () => ({
   prisma: {
     syncJob: { findUnique: mockSyncJobFindUnique, update: mockSyncJobUpdate },
+    incrementalSyncFailure: { findMany: vi.fn().mockResolvedValue([]) },
     syncState: { upsert: mockSyncStateUpsert, findUnique: mockSyncStateFindUnique },
     userRedmineCredential: { findUnique: mockCredentialFindUnique },
     statusCatalog: { upsert: mockStatusCatalogUpsert },
