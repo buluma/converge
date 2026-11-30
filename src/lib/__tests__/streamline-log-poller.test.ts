@@ -5,7 +5,7 @@ const mockUpsertMbuLog = vi.fn();
 const mockGetPortals = vi.fn();
 const mockLogEvent = vi.fn();
 
-const mockMbuFindFirst = vi.fn(async () => null);
+const mockMbuFindFirst = vi.fn<() => Promise<{ id: bigint } | null>>(async () => null);
 const mockSsrFindFirst = vi.fn(async () => null);
 const mockTraceFindFirst = vi.fn(async () => null);
 
@@ -174,7 +174,7 @@ describe("streamline log poller paging", () => {
   });
 });
 
-describe("streamline log poller with nothing stored for a model", () => {
+describe("streamline log poller cursor tracking", () => {
   const day = 24 * 60 * 60 * 1000;
   const expired = (id: number) => ({ id, created_at: new Date(Date.now() - 30 * day).toISOString() });
   const fresh = (id: number) => ({ id, created_at: new Date(Date.now() - day).toISOString() });
@@ -232,5 +232,34 @@ describe("streamline log poller with nothing stored for a model", () => {
 
     expect(eventsNamed("streamline_log_poller.portal.failed")).toHaveLength(1);
     expect(mockFetchLogs.mock.calls[1][0].afterIds).toMatchObject({ mbuLogs: undefined });
+  });
+
+  it("retries a failed write before advancing past it in a newest-first batch", async () => {
+    const initialIds = Array.from({ length: 100 }, (_, index) => BigInt(index + 1));
+    const storedIds = [...initialIds];
+    const source = [fresh(102), fresh(101)];
+    let failWrite = true;
+    mockMbuFindFirst.mockImplementation(async () => ({
+      id: storedIds.reduce((highest, id) => id > highest ? id : highest),
+    }));
+    mockFetchLogs.mockImplementation(async ({ afterIds }: { afterIds: { mbuLogs: bigint } }) => ({
+      ...empty,
+      mbuLogs: source.filter(({ id }) => BigInt(id) > afterIds.mbuLogs),
+    }));
+    mockUpsertMbuLog.mockImplementation(async (_, { id }: { id: number }) => {
+      if (failWrite && id === 101) throw new Error("db down");
+      storedIds.push(BigInt(id));
+      return { created: true };
+    });
+
+    await runOneTick();
+
+    expect(eventsNamed("streamline_log_poller.portal.failed")).toHaveLength(1);
+    failWrite = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(mockFetchLogs).toHaveBeenCalledTimes(2);
+    expect(mockFetchLogs.mock.calls[1][0].afterIds.mbuLogs).toBe(BigInt(100));
+    expect(storedIds).toEqual([...initialIds, BigInt(101), BigInt(102)]);
   });
 });
