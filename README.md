@@ -52,10 +52,15 @@ The documentation includes:
 
 ```bash
 cp .env.example .env
+# Set APP_ENCRYPTION_KEY and SESSION_SECRET in .env.
+# Remove the example Redmine credentials until you have valid ones.
 make up
 ```
 
-For more details, see the [Deployment Guide](./docs/deployment-guide.md).
+On a fresh PostgreSQL volume the dashboard applies the baseline and subsequent
+Prisma migrations before serving requests. Upgrades retain existing migration
+history and apply pending migrations. See [Docker Usage](./DOCKER.md) for
+configuration, health checks, and recovery for volumes without migration history.
 
 ### Production Docker
 

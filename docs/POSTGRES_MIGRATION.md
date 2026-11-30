@@ -66,31 +66,14 @@ make up
 
 Compose forces the dashboard *container's* `DATABASE_URL` / `DIRECT_URL` to `DOCKER_POSTGRES_DATABASE_URL`, which points at the Postgres service by its Docker-network hostname (`postgres:5432`) — that hostname only resolves inside the Compose network. Anything run from the host directly (`psql`, a local Prisma CLI, `scripts/sqlite-to-postgres-copy.py` invoked outside a container) needs the host-reachable DSN instead: `postgresql://converge:<change-me>@localhost:${DOCKER_POSTGRES_PORT:-5433}/converge`.
 
-5. **Create the schema on Postgres**
+5. **Check dashboard health**
 
-`prisma/migrations/` has no baseline migration — the earliest one only *alters* tables (`Issue`, etc.) that predate migration tracking on this
-project (which has always used `prisma db push` in practice, confirmed by CI and prior sqlite dev-db fixes). Running `prisma migrate deploy` against
-an empty database fails immediately with **P3018** ("relation Issue does not exist") on the very first migration. Use `db push` instead, then
-baseline the migration history so future `migrate deploy` calls work:
+`make up` builds the schema on the empty PostgreSQL volume with
+`prisma migrate deploy` before starting the dashboard.
 
 ```bash
-docker compose run --rm dashboard \
-  npx prisma db push --accept-data-loss   # safe: db push targets an empty database
-
-# baseline: mark every existing migration as applied so future deploys
-# don't try to replay history against a schema db push already created.
-# The trailing slash on the glob matters: prisma/migrations/ also holds
-# migration_lock.toml, which "migrate resolve" would reject as a migration name.
-for d in prisma/migrations/*/; do
-  docker compose exec -T dashboard \
-    npx prisma migrate resolve --applied "$(basename "$d")"
-done
-docker compose exec -T dashboard \
-  npx prisma migrate status   # should say "Database schema is up to date!"
+curl -f http://localhost:3000/api/health
 ```
-
-Skipping the baseline step prevents the dashboard from starting: its entrypoint fails closed when `prisma migrate deploy` cannot establish migration
-history. Baseline before deployment so future migrations can apply safely.
 
 6. **Trigger first sync from Redmine**
 
@@ -166,7 +149,12 @@ migration has real saved views to carry over.
 docker compose up -d postgres
 ```
 
-5. **Create and baseline the schema** — same `db push` + `migrate resolve` loop as Strategy A step 5, run against the empty database *before* loading any data. One difference: the `dashboard` container isn't running yet at this point in Strategy B (step 4 only started `postgres`), so use `docker compose run --rm dashboard` for every command in the loop, not `docker compose exec -T dashboard` — `exec` needs an already-running container, `run` starts a throwaway one.
+5. **Create the schema before loading any data**
+
+```bash
+docker compose build dashboard
+docker compose run --rm dashboard sh scripts/db-init.sh
+```
 
 6. **Run the copy script** against the snapshot SQLite file (find your network name via `docker network ls` — both compose files share one
    Compose project, so it's the same network `up -d postgres` already joined):

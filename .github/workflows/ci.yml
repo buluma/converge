@@ -88,7 +88,7 @@ jobs:
       - run: bunx prisma generate --schema=prisma/schema.dev.sqlite.prisma
       - run: bun run test
 
-  postgres-schema:
+  postgres-migrations:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -108,6 +108,8 @@ jobs:
       DATABASE_URL: postgresql://converge:converge@localhost:5432/converge
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
@@ -119,7 +121,73 @@ jobs:
             ${{ runner.os }}-bun-
       - run: bun install --frozen-lockfile
       - run: bunx prisma validate --schema=prisma/schema.prisma
-      - run: bunx prisma db push --schema=prisma/schema.prisma
+      - name: Deploy to empty PostgreSQL and check for schema drift
+        run: |
+          bunx prisma migrate deploy
+          bunx prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code
+
+      - name: Upgrade the previous release's baselined PostgreSQL schema
+        env:
+          DATABASE_URL: postgresql://converge:converge@localhost:5432/converge_legacy
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          PRE_BASELINE_COMMIT: 69857820e04f497c2da36e11d25773b2c9755644
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U converge converge_legacy
+          git show "$PRE_BASELINE_COMMIT:prisma/schema.prisma" > "$RUNNER_TEMP/legacy.prisma"
+          bunx prisma db push --schema="$RUNNER_TEMP/legacy.prisma"
+
+          # Leave the last legacy migration pending to verify upgrades still run it.
+          bunx prisma db execute --stdin <<'SQL'
+          INSERT INTO "User" ("id", "emailOrUsername", "displayName", "updatedAt")
+          VALUES ('legacy-user', 'legacy-user', 'Legacy User', now());
+          ALTER TABLE "traces" ALTER COLUMN "host" SET DEFAULT 'legacy';
+          ALTER TABLE "mbu_logs" ALTER COLUMN "host" SET DEFAULT 'legacy';
+          ALTER TABLE "server_side_rules_log" ALTER COLUMN "host" SET DEFAULT 'legacy';
+          SQL
+
+          git ls-tree --name-only "$PRE_BASELINE_COMMIT:prisma/migrations" > "$RUNNER_TEMP/legacy-migrations"
+          while IFS= read -r migration; do
+            case "$migration" in
+              migration_lock.toml|20261125000000_drop_streamline_host_default) continue ;;
+            esac
+            bunx prisma migrate resolve --applied "$migration"
+          done < "$RUNNER_TEMP/legacy-migrations"
+
+          bunx prisma migrate deploy
+          bunx prisma migrate status
+          bunx prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code
+          bunx prisma db execute --stdin <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM "User" WHERE "id" = 'legacy-user') THEN
+              RAISE EXCEPTION 'Legacy user did not survive migration';
+            END IF;
+          END;
+          $$;
+          SQL
+
+  docker-postgres-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start the dashboard with a fresh PostgreSQL volume
+        run: |
+          umask 077
+          {
+            echo "APP_ENCRYPTION_KEY=$(openssl rand -base64 32)"
+            echo "SESSION_SECRET=$(openssl rand -hex 32)"
+            echo "ENABLE_SYNC_POLLER=false"
+          } > .env
+          make up
+          curl --fail --silent --show-error --retry 24 --retry-delay 5 --retry-all-errors \
+            http://127.0.0.1:3000/api/health | jq -e '.status == "ok" and .checks.database.ok'
+      - name: Show startup logs on failure
+        if: failure()
+        run: docker compose logs --no-color dashboard postgres
+      - name: Remove smoke-test containers and volume
+        if: always()
+        run: docker compose down --volumes
 
   build:
     needs: test
