@@ -2,6 +2,7 @@
 
 import { useCallback } from "react";
 import { useI18n, type I18nContextType } from "./I18nProvider";
+import { encodeCsvCell } from "@/src/lib/csv";
 import { issueDisplayId } from "@/src/lib/issue-utils";
 
 interface ExportOptions {
@@ -49,18 +50,20 @@ function exportCSV(issues: ExportOptions["issues"], t: I18nContextType["t"], for
     t("export.colUpdated")
   ];
   const rows = issues.map((i) => [
-    issueDisplayId(i),
-    `"${i.subject.replace(/"/g, '""')}"`,
-    i.statusName,
-    i.priorityName ?? "",
-    i.projectName ?? "",
-    i.assignedToName ?? "",
-    i.dueDate ?? "",
-    formatDate(i.updatedAt),
+    encodeCsvCell(issueDisplayId(i)),
+    encodeCsvCell(i.subject, { alwaysQuote: true }),
+    encodeCsvCell(i.statusName),
+    encodeCsvCell(i.priorityName),
+    encodeCsvCell(i.projectName),
+    encodeCsvCell(i.assignedToName),
+    encodeCsvCell(i.dueDate),
+    encodeCsvCell(formatDate(i.updatedAt)),
   ]);
 
-  const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-  
+  const csv = [headers.map((header) => encodeCsvCell(header)), ...rows]
+    .map((row) => row.join(","))
+    .join("\n");
+
   const blob = new Blob([csv], { type: "text/csv" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
