@@ -45,7 +45,7 @@ The documentation includes:
 
 1.  **Install dependencies:** `bun install`
 2.  **Configure environment:** `cp .env.example .env` (and fill in the values)
-3.  **Initialize database:** `bun run db:init`
+3.  **Initialize database:** `bun run db:init`. For a SQLite `DATABASE_URL`, this requires `sqlite3` and applies the schema on both fresh and existing databases.
 4.  **Start application:** `bun run dev`
 
 ### Docker Setup
