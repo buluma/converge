@@ -284,15 +284,16 @@ export async function correlateWakaTime(
   const existingByKey = new Map(
     existingEntries.map((e) => [`${e.issueId}:${e.wakaTimeDate}`, e]),
   );
-  // Earliest entry wins where a project-day is already duplicated, so the
-  // owner is stable across runs (and matches the cleanup's keep rule).
-  const ownerByProjectDay = new Map<string, TicketMatch>();
-  // Owners of WakaTime names that contain ", ". Only those names look here,
-  // because normalizing drops the separator and "foo, bar" would otherwise
-  // claim an unrelated "foo-bar".
-  const compoundOwnerByProjectDay = new Map<string, TicketMatch>();
+  // Within each ownership tier, the earliest entry wins to keep reruns stable.
+  const verifiedOwners = new Map<string, TicketMatch>();
+  const legacyOwners = new Map<string, TicketMatch>();
+  const projectDayKey = (name: string, date: string | null) => {
+    // Keep comma-containing names distinct from simple names such as "foo-bar".
+    const kind = name.includes(", ") ? "compound" : "simple";
+    return `${kind}:${normalizeProjectName(name)}:${date}`;
+  };
   const claim = (name: string, e: (typeof existingEntries)[number], owners: Map<string, TicketMatch>) => {
-    const key = `${normalizeProjectName(name)}:${e.wakaTimeDate}`;
+    const key = projectDayKey(name, e.wakaTimeDate);
     if (owners.has(key)) return;
     owners.set(key, {
       ticket: e.issue,
@@ -306,18 +307,18 @@ export async function correlateWakaTime(
     if (!e.wakaTimeProject) continue;
     const names = parseProjectList(e.wakaTimeProject);
     if (names) {
-      for (const name of names) claim(name, e, name.includes(", ") ? compoundOwnerByProjectDay : ownerByProjectDay);
+      for (const name of names) claim(name, e, verifiedOwners);
       continue;
     }
-    // Legacy ", "-joined list. A name containing ", " can't be split back
-    // out, so every run of two or more consecutive parts is registered too:
-    // joining keeps a name like "A, B" as a consecutive run. A single part of
-    // such a name still claims a project of that name; only the JSON form
-    // avoids that.
     const parts = e.wakaTimeProject.split(", ");
+    if (parts.length === 1) {
+      claim(e.wakaTimeProject, e, verifiedOwners);
+      continue;
+    }
+    // Every consecutive run in a legacy list could be a literal project name.
     for (let i = 0; i < parts.length; i++) {
       for (let j = i + 1; j <= parts.length; j++) {
-        claim(parts.slice(i, j).join(", "), e, j - i === 1 ? ownerByProjectDay : compoundOwnerByProjectDay);
+        claim(parts.slice(i, j).join(", "), e, legacyOwners);
       }
     }
   }
@@ -350,9 +351,13 @@ export async function correlateWakaTime(
     for (const proj of projects) {
       if (proj.total_seconds <= 0) continue;
 
-      const owners = proj.name.includes(", ") ? compoundOwnerByProjectDay : ownerByProjectDay;
+      // An exact repo match takes precedence over legacy guesses. Substring
+      // matching remains a fallback for projects without a recorded owner.
+      const key = projectDayKey(proj.name, row.date);
       const match: TicketMatch | null =
-        owners.get(`${normalizeProjectName(proj.name)}:${row.date}`) ??
+        verifiedOwners.get(key) ??
+        index.get(normalizeProjectName(proj.name)) ??
+        legacyOwners.get(key) ??
         findMatch(proj.name, index) ??
         (catchAllTicket
           ? { ticket: catchAllTicket, link: { id: "catchall", repositoryFullName: proj.name, url: "" } }
