@@ -50,7 +50,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     });
 
     // Re-sync the issue to get updated data
-    await syncSingleIssue(user.id, client, issueId);
+    await syncSingleIssue(user.id, client, issueId).catch((error) => {
+      trackFailure({ event: "issues.assign.refresh.failed", error, data: { issueId } });
+    });
 
     trackSuccess({
       event: "issues.assign.succeeded",

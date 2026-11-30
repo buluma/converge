@@ -182,7 +182,7 @@ export class RedmineClient {
       );
     }
     if (code === "ENOTFOUND" || code === "ECONNREFUSED" || code === "ETIMEDOUT") {
-      return new Error(`Network error reaching Redmine (${code ?? "unknown"}). Check base URL and connectivity.`);
+      return Object.assign(new Error(`Network error reaching Redmine (${code}). Check base URL and connectivity.`), { code });
     }
     return null;
   }
@@ -191,16 +191,17 @@ export class RedmineClient {
     path: string,
     init?: RequestInit & {
       skipJsonContentType?: boolean;
+      appendOnly?: boolean;
     },
   ): Promise<T> {
-    const maxAttempts = 3;
+    const maxAttempts = init?.appendOnly ? 1 : 3;
     const timeoutMs = this.options.timeoutMs ?? 12000;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const { skipJsonContentType, ...requestInit } = init ?? {};
+        const { skipJsonContentType, appendOnly, ...requestInit } = init ?? {};
         const dispatcher = await this.getDispatcher();
         const fetchInit: RequestInit & { dispatcher?: unknown } = {
           ...requestInit,
@@ -229,12 +230,14 @@ export class RedmineClient {
           return null as T;
         }
 
-        const raw = await res.text();
-        if (!raw.trim()) {
-          return null as T;
+        try {
+          const raw = await res.text();
+          return raw.trim() ? JSON.parse(raw) as T : null as T;
+        } catch (error) {
+          // A successful append response confirms the write even if its body is unavailable.
+          if (appendOnly) return null as T;
+          throw error;
         }
-
-        return JSON.parse(raw) as T;
       } catch (error) {
         const normalized = this.normalizeNetworkError(error);
         if (normalized) {
@@ -566,9 +569,11 @@ export class RedmineClient {
     });
   }
 
-  async addComment(issueId: number, comment: string): Promise<void> {
+  async addComment(issueId: number, comment: string, idempotencyKey?: string): Promise<void> {
     await this.request(`/issues/${issueId}.json`, {
       method: "PUT",
+      appendOnly: true,
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
       body: JSON.stringify({ issue: { notes: comment } }),
     });
   }
@@ -579,9 +584,11 @@ export class RedmineClient {
     activityId: number;
     comments?: string;
     spentOn: string;
-  }): Promise<{ time_entry?: { id: number } } | null> {
+  }, idempotencyKey?: string): Promise<{ time_entry?: { id: number } } | null> {
     return this.request<{ time_entry?: { id: number } } | null>("/time_entries.json", {
       method: "POST",
+      appendOnly: true,
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
       body: JSON.stringify({
         time_entry: {
           issue_id: input.issueId,

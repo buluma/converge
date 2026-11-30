@@ -1,3 +1,5 @@
+import { isUnsentReplayError, replayNetworkCode } from "@/src/lib/offline-replay-errors";
+import { OFFLINE_REPLAY_UNSENT_HEADER } from "@/src/lib/offline-scope-headers";
 import { requireCurrentUser, requireRedmineClient } from "@/src/lib/auth";
 import { jsonError, parseJson } from "@/src/lib/http";
 import { isRateLimited, rateLimitHeaders } from "@/src/lib/rate-limit";
@@ -21,6 +23,7 @@ function statusClass(status: number): string {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
+  let writing = false;
   try {
     const { id } = await context.params;
     const issueId = parseIssueId(id);
@@ -60,8 +63,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       );
     }
 
-    await client.addComment(issueId, body.comment);
-    const issue = await syncSingleIssue(user.id, client, issueId);
+    const idempotencyKey = request.headers.get("Idempotency-Key") ?? undefined;
+    writing = true;
+    await client.addComment(issueId, body.comment, idempotencyKey);
+    const issue = await syncSingleIssue(user.id, client, issueId).catch((error) => {
+      trackFailure({ event: "issue.comment.refresh.failed", error, data: { issueId } });
+      return null;
+    });
     trackSuccess({
       event: "issue.comment.post.succeeded",
       data: {
@@ -77,7 +85,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return Response.json({ ok: true, issue });
   } catch (error) {
     const message = redmineMessageFromError(error, "Unable to post comment");
-    const status = message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? 400);
+    const unsent = writing && isUnsentReplayError(error);
+    const gatewayStatus = replayNetworkCode(error) === "ETIMEDOUT"
+      || (error instanceof Error && error.name === "AbortError") ? 504 : 502;
+    const status = message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? (writing ? gatewayStatus : 400));
     trackFailure({
       event: "issue.comment.post.failed",
       error,
@@ -87,6 +98,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       durationMetricName: "issue_comment_post_duration",
       durationMs: Date.now() - startedAt,
     });
-    return jsonError(message, status);
+    return jsonError(message, status, unsent ? { [OFFLINE_REPLAY_UNSENT_HEADER]: "true" } : undefined);
   }
 }
