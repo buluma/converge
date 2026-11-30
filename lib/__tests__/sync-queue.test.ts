@@ -112,6 +112,8 @@ describe("processSyncQueue", () => {
   it.each([
     ["ETIMEDOUT", () => Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { code: "ETIMEDOUT" } }))],
     ["5xx", async () => new Response(null, { status: 500 })],
+    ["429 from Redmine or a proxy", async () => new Response(null, { status: 429 })],
+    ["409 for an unconfirmed earlier attempt", async () => new Response(null, { status: 409 })],
   ] as const)("keeps the reservation after %s and blocks automatic resend", async (_name, failure) => {
     await queueItem();
     const { processSyncQueue } = await import("@/lib/sync-queue");
@@ -130,7 +132,9 @@ describe("processSyncQueue", () => {
     ["ECONNREFUSED", () => Promise.reject(Object.assign(new Error("connect"), { code: "ECONNREFUSED" }))],
     ["ENOTFOUND", () => Promise.reject(Object.assign(new Error("dns"), { code: "ENOTFOUND" }))],
     ["TypeError", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["429", async () => new Response(null, { status: 429 })],
+    ["Converge's own 429", async () => new Response(null, {
+      status: 429, headers: { "x-converge-offline-replay-unsent": "true" },
+    })],
     ["server-confirmed unsent", async () => new Response(null, {
       status: 502, headers: { "x-converge-offline-replay-unsent": "true" },
     })],
@@ -201,6 +205,34 @@ describe("processSyncQueue", () => {
     await discardSyncItem(discard);
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(sentKey(3)).toBe(sentKey(0));
+    expect(rows.size).toBe(0);
+  });
+
+  it("marks only a manual retry as confirmed by the user", async () => {
+    await queueItem();
+    const { processSyncQueue } = await import("@/lib/sync-queue");
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await processSyncQueue();
+
+    await processSyncQueue({ id: 1, accountId: scope.accountId, claimOwner: rows.get(1)!.claim!.owner });
+    const confirmed = (index: number) =>
+      new Headers(fetchMock.mock.calls[index]?.[1]?.headers).get("x-converge-offline-replay-confirmed");
+    expect(confirmed(0)).toBeNull();
+    expect(confirmed(1)).toBe("true");
+    expect(sentKey(1)).toBe(sentKey(0));
+    expect(rows.size).toBe(0);
+  });
+
+  it.each(["update_status", "assign"] as const)("still retries a rate-limited %s, which has no key", async (type) => {
+    await queueItem(type, { statusId: 2 });
+    const { processSyncQueue } = await import("@/lib/sync-queue");
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+
+    await processSyncQueue();
+    expect(rows.get(1)).toMatchObject({ retries: 0 });
+    expect(rows.get(1)?.needsAttention).toBeUndefined();
+    await processSyncQueue();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(rows.size).toBe(0);
   });
 

@@ -10,6 +10,7 @@ import {
   OFFLINE_REDMINE_BASE_URL_HEADER,
   OFFLINE_SCOPE_MISMATCH_HEADER,
   OFFLINE_REPLAY_UNSENT_HEADER,
+  OFFLINE_REPLAY_CONFIRMED_HEADER,
 } from "@/src/lib/offline-scope-headers";
 import { isUnsentReplayError, replayNetworkCode } from "@/src/lib/offline-replay-errors";
 
@@ -21,13 +22,14 @@ const DEFAULT_LOG_TIME_ACTIVITY_ID = 31;
 
 type ReplayResult = "success" | "deferred" | "unsent" | "uncertain" | "failed";
 
-async function processSyncItem(item: ClaimedSyncQueueItem): Promise<ReplayResult> {
+async function processSyncItem(item: ClaimedSyncQueueItem, confirmed: boolean): Promise<ReplayResult> {
   const headers = new Headers({
     "Content-Type": "application/json",
     [OFFLINE_ACCOUNT_HEADER]: item.accountId,
     [OFFLINE_REDMINE_BASE_URL_HEADER]: item.redmineBaseUrl,
   });
   if (item.idempotencyKey) headers.set("Idempotency-Key", item.idempotencyKey);
+  if (confirmed) headers.set(OFFLINE_REPLAY_CONFIRMED_HEADER, "true");
 
   let endpoint: string;
   let payload = item.payload;
@@ -71,7 +73,15 @@ async function processSyncItem(item: ClaimedSyncQueueItem): Promise<ReplayResult
     });
     if (res.ok) return "success";
     if (res.status === 401 || res.headers.get(OFFLINE_SCOPE_MISMATCH_HEADER) === "true") return "deferred";
-    if (res.status === 429 || res.headers.get(OFFLINE_REPLAY_UNSENT_HEADER) === "true") return "unsent";
+    if (res.headers.get(OFFLINE_REPLAY_UNSENT_HEADER) === "true") return "unsent";
+    if (item.idempotencyKey) {
+      // Only Converge's own limiter marks its 429 unsent. A 429 from Redmine
+      // or a proxy may follow the write, and a 409 means an earlier attempt
+      // with this key is unconfirmed.
+      if (res.status === 429 || res.status === 409) return "uncertain";
+    } else if (res.status === 429) {
+      return "unsent";
+    }
     return res.status >= 500 ? "uncertain" : "failed";
   } catch (error) {
     console.error(`[SyncQueue] Item ${item.id} failed:`, error);
@@ -95,7 +105,7 @@ export async function processSyncQueue(retry?: SyncAttentionAction): Promise<{
     const item = await claimSyncItem(id, owner, retry);
     if (!item) continue;
 
-    const result = await processSyncItem(item);
+    const result = await processSyncItem(item, Boolean(retry));
     if (result === "success") {
       await finishSyncItem(id, owner, "remove");
       synced++;

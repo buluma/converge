@@ -35,6 +35,7 @@ model User {
   pushSubscriptions     PushSubscription[]
   wakatimeSummaries     WakaTimeDailySummary[]
   recurringTicketSeries RecurringTicketSeries[]
+  offlineReplayKeys     OfflineReplayKey[]
 }
 
 enum UserRole {
@@ -385,6 +386,21 @@ model IncrementalSyncFailure {
   redmineIssueId Int
 
   @@id([userId, redmineBaseUrl, redmineIssueId])
+}
+
+model OfflineReplayKey {
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  redmineBaseUrl String
+  redmineIssueId Int
+  action         String
+  idempotencyKey String
+  status         String   @default("pending")
+  resultJson     Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@id([userId, redmineBaseUrl, redmineIssueId, action, idempotencyKey], name: "scope")
 }
 
 model SyncJob {

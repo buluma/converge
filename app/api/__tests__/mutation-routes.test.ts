@@ -7,13 +7,43 @@ const mockSyncSingleIssue = vi.fn();
 const mockRunSyncJob = vi.fn();
 const { mockCredentialFindUnique } = vi.hoisted(() => ({ mockCredentialFindUnique: vi.fn() }));
 
+// In-memory stand-in for the OfflineReplayKey table, with its primary key.
+const { replayRows, offlineReplayKey } = vi.hoisted(() => {
+  type Row = Record<string, unknown>;
+  const replayRows = new Map<string, Row>();
+  const id = (row: Row) => JSON.stringify(
+    ["userId", "redmineBaseUrl", "redmineIssueId", "action", "idempotencyKey"].map((field) => row[field]),
+  );
+  const offlineReplayKey = {
+    create: async ({ data }: { data: Row }) => {
+      if (replayRows.has(id(data))) throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+      replayRows.set(id(data), { status: "pending", resultJson: null, ...data });
+      return replayRows.get(id(data));
+    },
+    findUnique: async ({ where }: { where: { scope: Row } }) => replayRows.get(id(where.scope)) ?? null,
+    updateMany: async ({ where, data }: { where: Row; data: Row }) => {
+      const row = replayRows.get(id(where));
+      if (!row || (where.status && row.status !== where.status)) return { count: 0 };
+      replayRows.set(id(where), { ...row, ...data });
+      return { count: 1 };
+    },
+    deleteMany: async ({ where }: { where: Row }) => {
+      const row = replayRows.get(id(where));
+      if (!row || (where.status && row.status !== where.status)) return { count: 0 };
+      replayRows.delete(id(where));
+      return { count: 1 };
+    },
+  };
+  return { replayRows, offlineReplayKey };
+});
+
 vi.mock("@/src/lib/auth", () => ({
   requireRedmineClient: mockRequireRedmineClient,
   requireCurrentUser: mockRequireCurrentUser,
 }));
 
 vi.mock("@/src/lib/db", () => ({
-  prisma: { userRedmineCredential: { findUnique: mockCredentialFindUnique } },
+  prisma: { userRedmineCredential: { findUnique: mockCredentialFindUnique }, offlineReplayKey },
 }));
 
 vi.mock("@/src/lib/sync", () => ({
@@ -25,6 +55,7 @@ describe("API mutation routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearRateLimitState();
+    replayRows.clear();
   });
 
   it("returns allowed statuses for an issue", async () => {
@@ -269,6 +300,117 @@ describe("API mutation routes", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe("offline replay keys", () => {
+    const baseUrl = "https://redmine.example.com";
+
+    async function post(
+      action: "comment" | "timelog",
+      { key = "stable-key", issue = "123", confirmed = false }: { key?: string; issue?: string; confirmed?: boolean } = {},
+    ) {
+      const { POST } = action === "comment"
+        ? await import("@/app/api/issues/[id]/comment/route")
+        : await import("@/app/api/issues/[id]/timelog/route");
+      const headers: Record<string, string> = { "Content-Type": "application/json", "Idempotency-Key": key };
+      if (confirmed) headers["x-converge-offline-replay-confirmed"] = "true";
+      return POST(new Request("http://localhost", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(action === "comment" ? { comment: "Queued comment" } : { hours: 1, activityId: 9 }),
+      }), { params: Promise.resolve({ id: issue }) });
+    }
+
+    function useClient(failures: unknown[] = []) {
+      const write = vi.fn(async () => {
+        const failure = failures.shift();
+        if (failure) throw failure;
+        return { time_entry: { id: 999 } };
+      });
+      mockRequireRedmineClient.mockResolvedValue({
+        user: { id: "u1" },
+        cred: { baseUrl },
+        client: { addComment: write, addTimeEntry: write },
+      });
+      return write;
+    }
+
+    it.each(["comment", "timelog"] as const)(
+      "returns the first result for a repeated %s without writing to Redmine again",
+      async (action) => {
+        const write = useClient();
+        mockSyncSingleIssue.mockResolvedValue({ id: "i1" });
+
+        const first = await post(action);
+        const repeat = await post(action);
+        const confirmedRepeat = await post(action, { confirmed: true });
+
+        expect(first.status).toBe(200);
+        expect(repeat.status).toBe(200);
+        expect(await repeat.json()).toEqual(action === "comment"
+          ? { ok: true, issue: null }
+          : { ok: true, timeEntryId: 999 });
+        expect(confirmedRepeat.status).toBe(200);
+        expect(write).toHaveBeenCalledTimes(1);
+
+        // The key is scoped to the issue, so the same key elsewhere is a new write.
+        expect((await post(action, { issue: "124" })).status).toBe(200);
+        expect(write).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each([
+      ["ECONNREFUSED", new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }), 502],
+      ["ENOTFOUND", new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }), 502],
+      ["a Redmine rejection", null, 422],
+    ] as const)("releases the key after %s so a retry writes", async (_name, error, status) => {
+      const { RedmineError } = await import("@/src/lib/redmine");
+      const write = useClient([error ?? new RedmineError(422, "{}", ["Comment is invalid"])]);
+
+      expect((await post("comment")).status).toBe(status);
+      expect(replayRows.size).toBe(0);
+      expect((await post("comment")).status).toBe(200);
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["ETIMEDOUT", new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } })],
+      ["a Redmine 429", null],
+      ["a Redmine 500", null],
+    ] as const)("holds an uncertain write after %s until the user confirms a retry", async (name, error) => {
+      const { RedmineError } = await import("@/src/lib/redmine");
+      const write = useClient([error ?? new RedmineError(name.endsWith("429") ? 429 : 500, "")]);
+
+      expect((await post("timelog")).status).not.toBe(200);
+      const automatic = await post("timelog");
+      expect(automatic.status).toBe(409);
+      expect(automatic.headers.get("x-converge-offline-replay-unsent")).toBeNull();
+      expect(write).toHaveBeenCalledTimes(1);
+
+      expect((await post("timelog", { confirmed: true })).status).toBe(200);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect((await post("timelog")).status).toBe(200);
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+
+    it("marks the limiter's own 429 as unsent and reserves nothing", async () => {
+      const write = useClient();
+      for (let i = 0; i < 20; i++) await post("comment", { key: `key-${i}` });
+
+      const limited = await post("comment", { key: "limited" });
+      expect(limited.status).toBe(429);
+      expect(limited.headers.get("x-converge-offline-replay-unsent")).toBe("true");
+      expect(replayRows.size).toBe(20);
+      expect(write).toHaveBeenCalledTimes(20);
+    });
+
+    it("rejects an oversized key before writing", async () => {
+      const write = useClient();
+      const response = await post("comment", { key: "x".repeat(129) });
+      expect(response.status).toBe(400);
+      expect(write).not.toHaveBeenCalled();
+      expect(replayRows.size).toBe(0);
+    });
   });
 
   it.each([
