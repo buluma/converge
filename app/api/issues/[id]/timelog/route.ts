@@ -1,3 +1,8 @@
+import {
+  IDEMPOTENCY_HEADER,
+  OFFLINE_NEVER_REACHED_HEADER,
+  isNeverReachedError,
+} from "@/src/lib/offline-scope-headers";
 import { requireCurrentUser, requireRedmineClient } from "@/src/lib/auth";
 import { jsonError, parseJson } from "@/src/lib/http";
 import { isRateLimited, rateLimitHeaders } from "@/src/lib/rate-limit";
@@ -21,6 +26,10 @@ function statusClass(status: number): string {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
+  const idempotencyKey = hasOfflineActionScopeHeaders(request)
+    ? request.headers.get(IDEMPOTENCY_HEADER)
+    : null;
+  let replayStage: "before-write" | "writing" | "written" = "before-write";
   try {
     const { id } = await context.params;
     const issueId = parseIssueId(id);
@@ -63,13 +72,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
 
     const spentOn = body.spentOn ?? new Date().toISOString().slice(0, 10);
+    replayStage = "writing";
     const res = await client.addTimeEntry({
       issueId,
       hours: body.hours,
       activityId: body.activityId,
       comments: body.comment,
       spentOn,
+      ...(idempotencyKey && { idempotencyKey }),
     });
+    replayStage = "written";
 
     await syncSingleIssue(user.id, client, issueId);
     trackSuccess({
@@ -87,7 +99,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return Response.json({ ok: true, timeEntryId: res?.time_entry?.id ?? null });
   } catch (error) {
     const message = redmineMessageFromError(error, "Unable to add timelog");
-    const status = message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? 400);
+    const neverReached = Boolean(idempotencyKey && replayStage === "writing" && isNeverReachedError(error));
+    const status = idempotencyKey && replayStage !== "before-write"
+      ? 502
+      : message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? 400);
     trackFailure({
       event: "issue.timelog.add.failed",
       error,
@@ -97,6 +112,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       durationMetricName: "issue_timelog_add_duration",
       durationMs: Date.now() - startedAt,
     });
-    return jsonError(message, status);
+    return jsonError(message, status, neverReached ? { [OFFLINE_NEVER_REACHED_HEADER]: "true" } : undefined);
   }
 }

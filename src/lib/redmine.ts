@@ -1,3 +1,4 @@
+import { IDEMPOTENCY_HEADER } from "@/src/lib/offline-scope-headers";
 import { env } from "@/src/lib/env";
 import { logEvent } from "@/src/lib/log";
 
@@ -182,7 +183,7 @@ export class RedmineClient {
       );
     }
     if (code === "ENOTFOUND" || code === "ECONNREFUSED" || code === "ETIMEDOUT") {
-      return new Error(`Network error reaching Redmine (${code ?? "unknown"}). Check base URL and connectivity.`);
+      return new Error(`Network error reaching Redmine (${code ?? "unknown"}). Check base URL and connectivity.`, { cause: error.cause });
     }
     return null;
   }
@@ -191,22 +192,25 @@ export class RedmineClient {
     path: string,
     init?: RequestInit & {
       skipJsonContentType?: boolean;
+      idempotencyKey?: string;
     },
   ): Promise<T> {
-    const maxAttempts = 3;
+    const maxAttempts = init?.idempotencyKey ? 1 : 3;
     const timeoutMs = this.options.timeoutMs ?? 12000;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const { skipJsonContentType, ...requestInit } = init ?? {};
+        const { skipJsonContentType, idempotencyKey, ...requestInit } = init ?? {};
         const dispatcher = await this.getDispatcher();
         const fetchInit: RequestInit & { dispatcher?: unknown } = {
           ...requestInit,
+          ...(idempotencyKey && { redirect: "error" as const }),
           headers: {
             ...(skipJsonContentType ? {} : { "Content-Type": "application/json" }),
             "X-Redmine-API-Key": this.apiKey,
+            ...(idempotencyKey && { [IDEMPOTENCY_HEADER]: idempotencyKey }),
             ...(requestInit.headers ?? {}),
           },
           cache: "no-store",
@@ -566,9 +570,10 @@ export class RedmineClient {
     });
   }
 
-  async addComment(issueId: number, comment: string): Promise<void> {
+  async addComment(issueId: number, comment: string, idempotencyKey?: string): Promise<void> {
     await this.request(`/issues/${issueId}.json`, {
       method: "PUT",
+      idempotencyKey,
       body: JSON.stringify({ issue: { notes: comment } }),
     });
   }
@@ -579,9 +584,11 @@ export class RedmineClient {
     activityId: number;
     comments?: string;
     spentOn: string;
+    idempotencyKey?: string;
   }): Promise<{ time_entry?: { id: number } } | null> {
     return this.request<{ time_entry?: { id: number } } | null>("/time_entries.json", {
       method: "POST",
+      idempotencyKey: input.idempotencyKey,
       body: JSON.stringify({
         time_entry: {
           issue_id: input.issueId,

@@ -201,6 +201,75 @@ describe("API mutation routes", () => {
     expect(mockSyncSingleIssue).toHaveBeenCalledWith("u1", client, 123);
   });
 
+  it.each([
+    ["other-user", "https://redmine.example.com"],
+    ["u1", "https://other-redmine.example.com"],
+  ])("blocks a queued comment scoped to %s at %s before writing", async (accountId, baseUrl) => {
+    mockRequireCurrentUser.mockResolvedValue({ id: "u1" });
+    mockCredentialFindUnique.mockResolvedValue({ baseUrl: "https://redmine.example.com", isActive: true });
+    const { POST } = await import("@/app/api/issues/[id]/comment/route");
+    const result = await POST(new Request("http://localhost", {
+      method: "POST",
+      headers: {
+        "Idempotency-Key": "queued-key",
+        "x-converge-offline-account-id": accountId,
+        "x-converge-offline-redmine-base-url": baseUrl,
+      },
+      body: JSON.stringify({ comment: "Queued" }),
+    }), { params: Promise.resolve({ id: "123" }) });
+
+    expect(result.status).toBe(409);
+    expect(result.headers.get("x-converge-offline-scope-mismatch")).toBe("true");
+    expect(mockRequireRedmineClient).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["comment", "ECONNREFUSED", true],
+    ["timelog", "ENOTFOUND", true],
+    ["comment", "ETIMEDOUT", false],
+    ["timelog", "503", false],
+    ["comment", "post-write bookkeeping", false],
+  ] as const)("classifies a queued %s failure at %s without reissuing the Redmine write", async (route, failure, neverReached) => {
+    const baseUrl = "https://redmine.example.com";
+    const { RedmineClient } = await import("@/src/lib/redmine");
+    const client = new RedmineClient(baseUrl, "redmine-key");
+    mockRequireCurrentUser.mockResolvedValue({ id: "u1" });
+    mockCredentialFindUnique.mockResolvedValue({ baseUrl, isActive: true });
+    mockRequireRedmineClient.mockResolvedValue({ user: { id: "u1" }, cred: { baseUrl }, client });
+
+    const network = vi.fn();
+    if (failure === "503") {
+      network.mockResolvedValue(new Response(null, { status: 503 }));
+    } else if (failure === "post-write bookkeeping") {
+      network.mockResolvedValue(new Response(null, { status: 204 }));
+      mockSyncSingleIssue.mockRejectedValueOnce(Object.assign(new Error("sync failed"), { code: "ENOTFOUND" }));
+    } else {
+      network.mockRejectedValue(new TypeError("fetch failed", { cause: { code: failure } }));
+    }
+    vi.stubGlobal("fetch", network);
+    try {
+      const { POST } = route === "comment"
+        ? await import("@/app/api/issues/[id]/comment/route")
+        : await import("@/app/api/issues/[id]/timelog/route");
+      const result = await POST(new Request("http://localhost", {
+        method: "POST",
+        headers: {
+          "Idempotency-Key": "queued-key",
+          "x-converge-offline-account-id": "u1",
+          "x-converge-offline-redmine-base-url": baseUrl,
+        },
+        body: JSON.stringify({ comment: "Queued", hours: 2, activityId: 31 }),
+      }), { params: Promise.resolve({ id: "123" }) });
+
+      expect(result.status).toBe(502);
+      expect(result.headers.get("x-converge-offline-never-reached")).toBe(neverReached ? "true" : null);
+      expect(network).toHaveBeenCalledTimes(1);
+      expect(new Headers(network.mock.calls[0][1].headers).get("Idempotency-Key")).toBe("queued-key");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("rate limits manual pull after three requests per minute", async () => {
     mockRequireCurrentUser.mockResolvedValue({ id: "u1" });
     mockRunSyncJob.mockResolvedValue({ jobId: "j1" });

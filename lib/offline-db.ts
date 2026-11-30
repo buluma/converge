@@ -33,6 +33,9 @@ export interface SyncQueueItem {
   payload: Record<string, unknown>;
   createdAt: string;
   retries: number;
+  idempotencyKey?: string;
+  claim?: { claimant: string; expiresAt: number } | null;
+  needsAttention?: boolean;
   accountId?: string;
   redmineBaseUrl?: string;
 }
@@ -150,6 +153,9 @@ export async function enqueueSync(
     payload,
     createdAt: new Date().toISOString(),
     retries: 0,
+    idempotencyKey: crypto.randomUUID(),
+    claim: null,
+    needsAttention: false,
     accountId: scope.accountId,
     redmineBaseUrl: scope.redmineBaseUrl,
   });
@@ -173,22 +179,64 @@ export async function getPendingSyncItems(): Promise<SyncQueueItem[]> {
   return db.getAll("syncQueue");
 }
 
-export async function clearSyncItems(ids: number[]): Promise<void> {
-  const db = await getDB();
-  const tx = db.transaction("syncQueue", "readwrite");
-  for (const id of ids) {
-    await tx.store.delete(id);
-  }
-  await tx.done;
+export function isAppendOnly(item: SyncQueueItem): boolean {
+  return item.type === "comment" || item.type === "log_time";
 }
 
-export async function incrementSyncRetries(id: number): Promise<void> {
+export function syncItemNeedsAttention(item: SyncQueueItem): boolean {
+  return Boolean(item.needsAttention ||
+    (item.claim && item.claim.expiresAt <= Date.now()));
+}
+
+export async function claimSyncItem(id: number): Promise<SyncQueueItem | undefined> {
   const db = await getDB();
   const tx = db.transaction("syncQueue", "readwrite");
-  const item = await tx.store.get(id);
+  const item: SyncQueueItem | undefined = await tx.store.get(id);
+  let claimed: SyncQueueItem | undefined;
+
   if (item) {
-    item.retries = (item.retries ?? 0) + 1;
-    await tx.store.put(item);
+    // Migrate legacy records in the same transaction that reserves them.
+    item.idempotencyKey ??= crypto.randomUUID();
+    item.claim ??= null;
+    item.needsAttention = syncItemNeedsAttention(item);
+
+    if (!item.accountId || !item.redmineBaseUrl) {
+      await tx.store.delete(id);
+    } else {
+      // An expired claim may have sent a request before its context stopped.
+      if (!item.needsAttention && !item.claim) {
+        item.claim = { claimant: crypto.randomUUID(), expiresAt: Date.now() + 120_000 };
+        claimed = item;
+      }
+      await tx.store.put(item);
+    }
+  }
+
+  await tx.done;
+  return claimed;
+}
+
+export async function finishSyncItem(
+  id: number,
+  claimant: string,
+  outcome: "remove" | "defer" | "retry" | "attention",
+): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction("syncQueue", "readwrite");
+  const item: SyncQueueItem | undefined = await tx.store.get(id);
+  if (item?.claim?.claimant === claimant) {
+    if (outcome === "remove") {
+      await tx.store.delete(id);
+    } else {
+      if (outcome === "attention") {
+        item.needsAttention = true;
+      } else {
+        item.claim = null;
+        item.needsAttention = false;
+        if (outcome === "retry") item.retries = (item.retries ?? 0) + 1;
+      }
+      await tx.store.put(item);
+    }
   }
   await tx.done;
 }

@@ -1,148 +1,183 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import type { SyncQueueItem } from "@/lib/offline-db";
-
-const { mockGetPendingSyncItems, mockClearSyncItems, mockIncrementSyncRetries } = vi.hoisted(() => ({
-  mockGetPendingSyncItems: vi.fn(),
-  mockClearSyncItems: vi.fn(),
-  mockIncrementSyncRetries: vi.fn(),
-}));
-
-vi.mock("@/lib/offline-db", () => ({
-  getPendingSyncItems: mockGetPendingSyncItems,
-  clearSyncItems: mockClearSyncItems,
-  incrementSyncRetries: mockIncrementSyncRetries,
-}));
-
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSync, getPendingSyncItems, type SyncQueueItem } from "@/lib/offline-db";
 import { processSyncQueue } from "@/lib/sync-queue";
+import {
+  IDEMPOTENCY_HEADER,
+  OFFLINE_NEVER_REACHED_HEADER,
+  OFFLINE_SCOPE_MISMATCH_HEADER,
+} from "@/src/lib/offline-scope-headers";
 
-function item(overrides: Partial<SyncQueueItem> = {}): SyncQueueItem {
+const { records } = vi.hoisted(() => ({ records: new Map<number, SyncQueueItem>() }));
+
+// Model IndexedDB's serialized readwrite transactions and cloned store values.
+vi.mock("idb", () => {
+  let previous = Promise.resolve();
   return {
-    id: 1,
-    type: "log_time",
-    issueId: "issue-1",
-    payload: { hours: 1.5, activityId: 31, comment: "test" },
-    createdAt: new Date().toISOString(),
-    retries: 0,
-    accountId: "user-1",
-    redmineBaseUrl: "https://redmine.example.com",
-    ...overrides,
+    openDB: async () => ({
+      add: async (_store: string, item: SyncQueueItem) => {
+        const id = records.size + 1;
+        records.set(id, structuredClone({ ...item, id }));
+      },
+      getAll: async () => structuredClone([...records.values()]),
+      transaction: (_store: string, mode: string) => {
+        expect(mode).toBe("readwrite");
+        const ready = previous;
+        const done = Promise.withResolvers<void>();
+        previous = done.promise;
+        return {
+          store: {
+            get: async (id: number) => {
+              await ready;
+              return structuredClone(records.get(id));
+            },
+            put: async (item: SyncQueueItem) => records.set(item.id!, structuredClone(item)),
+            delete: async (id: number) => records.delete(id),
+          },
+          get done() {
+            done.resolve();
+            return done.promise;
+          },
+        };
+      },
+    }),
   };
-}
-
-beforeEach(() => {
-  vi.clearAllMocks();
-  global.fetch = vi.fn();
 });
 
-describe("processSyncQueue log_time", () => {
-  // Regression test: a prior version posted log_time items to
-  // /api/time-entries, which only exports GET — every queued or
-  // online-fallback time-log silently failed. The real route is
-  // POST /api/issues/[id]/timelog.
-  it("posts to /api/issues/[id]/timelog, not /api/time-entries", async () => {
-    mockGetPendingSyncItems.mockResolvedValue([item()]);
-    mockClearSyncItems.mockResolvedValue(undefined);
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, headers: new Headers() });
+const scope = { accountId: "user-1", redmineBaseUrl: "https://redmine.example.com" };
+const fetchMock = vi.fn();
+const ok = () => new Response(null, { status: 204 });
 
-    const result = await processSyncQueue();
+beforeEach(() => {
+  records.clear();
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
 
-    expect(global.fetch).toHaveBeenCalledWith(
-      "/api/issues/issue-1/timelog",
-      expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({
-          "x-converge-offline-account-id": "user-1",
-          "x-converge-offline-redmine-base-url": "https://redmine.example.com",
-        }),
-      }),
-    );
-    expect(global.fetch).not.toHaveBeenCalledWith("/api/time-entries", expect.anything());
-    expect(result).toEqual({ synced: 1, failed: 0 });
-    expect(mockClearSyncItems).toHaveBeenCalledWith([1]);
-  });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
-  it("retries a failed log_time item instead of dropping it before MAX_RETRIES", async () => {
-    mockGetPendingSyncItems.mockResolvedValue([item({ retries: 1 })]);
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, status: 500 });
-
-    const result = await processSyncQueue();
-
-    expect(result).toEqual({ synced: 0, failed: 0 });
-    expect(mockIncrementSyncRetries).toHaveBeenCalledWith(1);
-    expect(mockClearSyncItems).not.toHaveBeenCalled();
-  });
-
-  // Regression test: items enqueued by a pre-fix build still sit in a
-  // user's IndexedDB with the old /api/time-entries payload shape
-  // ({hours, comments}, often no activityId). Without normalization
-  // they'd fail timeLogSchema validation instead of the old 405 --
-  // still stuck, just differently.
-  it("normalizes a legacy payload (comments, no activityId) before posting", async () => {
-    mockGetPendingSyncItems.mockResolvedValue([
-      item({ payload: { hours: 2, comments: "legacy note" } }),
-    ]);
-    mockClearSyncItems.mockResolvedValue(undefined);
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, headers: new Headers() });
-
-    await processSyncQueue();
-
-    const [, options] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
-    const body = JSON.parse(options.body);
-    expect(body).toEqual({ hours: 2, comment: "legacy note", activityId: 31 });
-  });
-
-  it("leaves an already-correct payload (comment, activityId) untouched", async () => {
-    mockGetPendingSyncItems.mockResolvedValue([
-      item({ payload: { hours: 1, activityId: 9, comment: "current" } }),
-    ]);
-    mockClearSyncItems.mockResolvedValue(undefined);
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, headers: new Headers() });
-
-    await processSyncQueue();
-
-    const [, options] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
-    const body = JSON.parse(options.body);
-    expect(body).toEqual({ hours: 1, activityId: 9, comment: "current" });
-  });
-
-  it("leaves an item queued when the active account does not match its saved scope", async () => {
-    mockGetPendingSyncItems.mockResolvedValue([item()]);
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
-      ok: false,
-      status: 409,
-      headers: new Headers({ "x-converge-offline-scope-mismatch": "true" }),
+describe("processSyncQueue", () => {
+  it.each([
+    ["log_time", "timelog"],
+    ["comment", "comment"],
+  ] as const)("sends one %s across overlapping flushes", async (type, route) => {
+    await enqueueSync("123", type, { hours: 1, activityId: 9, comment: "test" }, scope);
+    const [queued] = await getPendingSyncItems();
+    const started = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<Response>();
+    fetchMock.mockImplementation(() => {
+      started.resolve();
+      return reply.promise;
     });
 
-    const result = await processSyncQueue();
-
-    expect(result).toEqual({ synced: 0, failed: 0 });
-    expect(mockIncrementSyncRetries).not.toHaveBeenCalled();
-    expect(mockClearSyncItems).not.toHaveBeenCalled();
-  });
-
-  it("defers an unauthorized replay without consuming a retry", async () => {
-    mockGetPendingSyncItems.mockResolvedValue([item({ retries: 3 })]);
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
-      ok: false,
-      status: 401,
-      headers: new Headers(),
+    const first = processSyncQueue();
+    const second = processSyncQueue();
+    await started.promise;
+    await expect(second).resolves.toEqual({ synced: 0, failed: 0 });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`/api/issues/123/${route}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-converge-offline-account-id": scope.accountId,
+        "x-converge-offline-redmine-base-url": scope.redmineBaseUrl,
+        [IDEMPOTENCY_HEADER]: queued.idempotencyKey,
+      },
+      body: JSON.stringify(queued.payload),
     });
-
-    const result = await processSyncQueue();
-
-    expect(result).toEqual({ synced: 0, failed: 0 });
-    expect(mockIncrementSyncRetries).not.toHaveBeenCalled();
-    expect(mockClearSyncItems).not.toHaveBeenCalled();
+    reply.resolve(ok());
+    await expect(first).resolves.toEqual({ synced: 1, failed: 0 });
+    expect(await getPendingSyncItems()).toEqual([]);
   });
 
-  it("discards legacy queue entries without an account/server scope", async () => {
-    mockGetPendingSyncItems.mockResolvedValue([item({ accountId: undefined, redmineBaseUrl: undefined })]);
-    mockClearSyncItems.mockResolvedValue(undefined);
+  it.each(["ETIMEDOUT", "503"])("holds the reservation after %s", async (failure) => {
+    await enqueueSync("123", "log_time", { hours: 2 }, scope);
+    const [queued] = await getPendingSyncItems();
+    if (failure === "503") fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    else fetchMock.mockRejectedValueOnce(Object.assign(new Error(failure), { code: failure }));
 
-    const result = await processSyncQueue();
+    await expect(processSyncQueue()).resolves.toEqual({ synced: 0, failed: 1 });
+    const [held] = await getPendingSyncItems();
+    expect(held).toMatchObject({
+      claim: { claimant: expect.any(String), expiresAt: expect.any(Number) },
+      idempotencyKey: queued.idempotencyKey,
+      needsAttention: true,
+    });
+    vi.spyOn(Date, "now").mockReturnValue(held.claim!.expiresAt + 1);
+    await processSyncQueue();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await getPendingSyncItems()).toEqual([held]);
+  });
 
-    expect(result).toEqual({ synced: 0, failed: 0 });
-    expect(global.fetch).not.toHaveBeenCalled();
-    expect(mockClearSyncItems).toHaveBeenCalledWith([1]);
+  it.each(["ECONNREFUSED", "ENOTFOUND", "offline response header"])("retries %s with the original key", async (failure) => {
+    await enqueueSync("123", "log_time", { hours: 2 }, scope);
+    const [queued] = await getPendingSyncItems();
+    if (failure === "offline response header") {
+      fetchMock.mockResolvedValueOnce(new Response(null, {
+        status: 502,
+        headers: { [OFFLINE_NEVER_REACHED_HEADER]: "true" },
+      }));
+    } else {
+      fetchMock.mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: failure } }));
+    }
+    fetchMock.mockResolvedValue(ok());
+
+    await processSyncQueue();
+    expect(await getPendingSyncItems()).toEqual([{ ...queued, retries: 1 }]);
+    fetchMock.mockClear();
+    await Promise.all([processSyncQueue(), processSyncQueue()]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers[IDEMPOTENCY_HEADER]).toBe(queued.idempotencyKey);
+    expect(await getPendingSyncItems()).toEqual([]);
+  });
+
+  it.each([401, 409])("defers a %s response without consuming a retry", async (status) => {
+    await enqueueSync("123", "comment", { comment: "hello" }, scope);
+    const original = await getPendingSyncItems();
+    fetchMock.mockResolvedValue(new Response(null, {
+      status,
+      headers: status === 409 ? { [OFFLINE_SCOPE_MISMATCH_HEADER]: "true" } : {},
+    }));
+
+    await expect(processSyncQueue()).resolves.toEqual({ synced: 0, failed: 0 });
+    expect(await getPendingSyncItems()).toEqual(original);
+  });
+
+  it("migrates a scoped legacy item and normalizes its time entry payload", async () => {
+    records.set(1, {
+      ...scope,
+      id: 1,
+      issueId: "123",
+      type: "log_time",
+      createdAt: new Date().toISOString(),
+      retries: 0,
+      payload: { hours: 2, comments: "legacy note" },
+    });
+    fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
+    await processSyncQueue();
+    const [migrated] = await getPendingSyncItems();
+    expect(migrated).toMatchObject({ idempotencyKey: expect.any(String), claim: null, needsAttention: false });
+    const [, options] = fetchMock.mock.calls[0];
+    expect(options.headers[IDEMPOTENCY_HEADER]).toBe(migrated.idempotencyKey);
+    expect(JSON.parse(options.body)).toEqual({ hours: 2, comment: "legacy note", activityId: 31 });
+  });
+
+  it("holds an expired claim after a context stops before recording the outcome", async () => {
+    await enqueueSync("123", "log_time", { hours: 2 }, scope);
+    const claim = { claimant: "old-context", expiresAt: Date.now() - 1 };
+    records.get(1)!.claim = claim;
+    await processSyncQueue();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await getPendingSyncItems()).toMatchObject([{ claim, needsAttention: true }]);
+  });
+
+  it("discards unscoped legacy queue entries", async () => {
+    await enqueueSync("123", "comment", { comment: "hello" }, scope);
+    delete records.get(1)!.accountId;
+    await processSyncQueue();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await getPendingSyncItems()).toEqual([]);
   });
 });
