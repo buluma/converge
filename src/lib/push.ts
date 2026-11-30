@@ -1,7 +1,11 @@
+import { Agent } from "node:https";
 import { sendNotification, setVapidDetails } from "web-push";
 import { env } from "./env";
 import { prisma } from "./db";
 import { trackInfo, trackFailure } from "./telemetry";
+import { isAllowedPushEndpoint } from "./push-endpoint";
+
+const deliveryTimeoutMs = 10_000;
 
 // Initialize VAPID only when keys are present
 const vapidConfigured = Boolean(env.vapidPublicKey && env.vapidPrivateKey);
@@ -39,8 +43,19 @@ export async function sendPushNotification(
 
   const results = await Promise.allSettled(
     subscriptions.map(async (sub) => {
+      if (!isAllowedPushEndpoint(sub.endpoint)) {
+        await prisma.pushSubscription.deleteMany({ where: { id: sub.id, endpoint: sub.endpoint } });
+        return;
+      }
+
+      const agent = new Agent();
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await sendNotification(
+        // web-push's socket timeout measures inactivity. Also cap total delivery time.
+        const deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Web Push delivery timed out")), deliveryTimeoutMs);
+        });
+        const delivery = sendNotification(
           {
             endpoint: sub.endpoint,
             keys: {
@@ -48,8 +63,10 @@ export async function sendPushNotification(
               auth: sub.auth,
             },
           },
-          payload
+          payload,
+          { agent, timeout: deliveryTimeoutMs }
         );
+        await Promise.race([delivery, deadline]);
       } catch (error: unknown) {
         const pushError = error as { statusCode?: number };
         if (pushError.statusCode === 404 || pushError.statusCode === 410) {
@@ -58,6 +75,9 @@ export async function sendPushNotification(
         } else {
           trackFailure({ event: "push.send.failed", error, metricName: "push_send_failed" });
         }
+      } finally {
+        clearTimeout(timer);
+        agent.destroy();
       }
     })
   );

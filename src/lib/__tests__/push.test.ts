@@ -25,7 +25,7 @@ vi.mock("@/src/lib/db", () => ({
 }));
 vi.mock("@/src/lib/telemetry", () => ({ trackInfo: vi.fn(), trackFailure: vi.fn() }));
 
-const subscription = { id: "sub-1", endpoint: "https://push.example.com/abc", p256dh: "p256dh-key", auth: "auth-key" };
+const subscription = { id: "sub-1", endpoint: "https://fcm.googleapis.com/fcm/send/abc", p256dh: "p256dh-key", auth: "auth-key" };
 
 describe("push", () => {
   beforeEach(() => {
@@ -52,6 +52,7 @@ describe("push", () => {
     expect(sendNotification).toHaveBeenCalledWith(
       { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
       expect.stringContaining('"title":"Ticket updated"'),
+      expect.objectContaining({ timeout: expect.any(Number) }),
     );
   });
 
