@@ -728,3 +728,9 @@ model RecurringTicketInstance {
   @@index([seriesId, status])
   @@index([userId, status])
 }
+
+model OfflineAppendReceipt {
+  id          String  @id
+  completed   Boolean @default(false)
+  timeEntryId Int?
+}

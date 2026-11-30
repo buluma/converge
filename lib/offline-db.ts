@@ -33,6 +33,8 @@ export interface SyncQueueItem {
   payload: Record<string, unknown>;
   createdAt: string;
   retries: number;
+  idempotencyKey?: string;
+  claim?: { owner: string; expiresAt: number };
   accountId?: string;
   redmineBaseUrl?: string;
 }
@@ -47,6 +49,11 @@ export interface SyncQueueScope {
 const DB_NAME = "converge-offline";
 const DB_VERSION = 2;
 const MAX_CACHED_ISSUES = 500;
+const SYNC_CLAIM_MS = 60_000;
+
+function isAppendAction(type: SyncQueueItem["type"]): boolean {
+  return type === "comment" || type === "log_time";
+}
 
 // ─── Database ────────────────────────────────────────────────────────────
 
@@ -150,6 +157,7 @@ export async function enqueueSync(
     payload,
     createdAt: new Date().toISOString(),
     retries: 0,
+    ...(isAppendAction(type) && { idempotencyKey: crypto.randomUUID() }),
     accountId: scope.accountId,
     redmineBaseUrl: scope.redmineBaseUrl,
   });
@@ -173,24 +181,42 @@ export async function getPendingSyncItems(): Promise<SyncQueueItem[]> {
   return db.getAll("syncQueue");
 }
 
-export async function clearSyncItems(ids: number[]): Promise<void> {
+export async function claimSyncItem(id: number, owner: string): Promise<SyncQueueItem | undefined> {
   const db = await getDB();
   const tx = db.transaction("syncQueue", "readwrite");
-  for (const id of ids) {
-    await tx.store.delete(id);
+  const item: SyncQueueItem | undefined = await tx.store.get(id);
+  const now = Date.now();
+  if (!item || (item.claim && item.claim.expiresAt > now)) {
+    await tx.done;
+    return;
   }
+  item.claim = { owner, expiresAt: now + SYNC_CLAIM_MS };
+  if (isAppendAction(item.type)) item.idempotencyKey ??= crypto.randomUUID();
+  await tx.store.put(item);
   await tx.done;
+  return item;
 }
 
-export async function incrementSyncRetries(id: number): Promise<void> {
+export async function finishSyncItem(
+  id: number,
+  owner: string,
+  outcome: "remove" | "retry" | "defer",
+): Promise<boolean> {
   const db = await getDB();
   const tx = db.transaction("syncQueue", "readwrite");
-  const item = await tx.store.get(id);
-  if (item) {
-    item.retries = (item.retries ?? 0) + 1;
-    await tx.store.put(item);
+  const item: SyncQueueItem | undefined = await tx.store.get(id);
+  const owned = item?.claim?.owner === owner;
+  if (owned && item) {
+    if (outcome === "remove") {
+      await tx.store.delete(id);
+    } else {
+      delete item.claim;
+      if (outcome === "retry") item.retries = (item.retries ?? 0) + 1;
+      await tx.store.put(item);
+    }
   }
   await tx.done;
+  return owned;
 }
 
 export async function clearSyncQueue(): Promise<void> {

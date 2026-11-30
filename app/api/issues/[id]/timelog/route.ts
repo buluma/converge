@@ -1,5 +1,6 @@
 import { requireCurrentUser, requireRedmineClient } from "@/src/lib/auth";
 import { jsonError, parseJson } from "@/src/lib/http";
+import { replayOfflineAppend } from "@/src/lib/offline-replay";
 import { isRateLimited, rateLimitHeaders } from "@/src/lib/rate-limit";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
 import { timeLogSchema } from "@/src/lib/schemas";
@@ -63,13 +64,24 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
 
     const spentOn = body.spentOn ?? new Date().toISOString().slice(0, 10);
-    const res = await client.addTimeEntry({
-      issueId,
-      hours: body.hours,
-      activityId: body.activityId,
-      comments: body.comment,
-      spentOn,
-    });
+    const replay = await replayOfflineAppend(
+      request,
+      { userId: user.id, baseUrl: cred.baseUrl, issueId, action: "timelog" },
+      async (offlineReplay) => {
+        const entry = {
+          issueId,
+          hours: body.hours,
+          activityId: body.activityId,
+          comments: body.comment,
+          spentOn,
+        };
+        const res = offlineReplay
+          ? await client.addTimeEntry(entry, { retry: false })
+          : await client.addTimeEntry(entry);
+        return res?.time_entry?.id ?? null;
+      },
+    );
+    if (replay instanceof Response) return replay;
 
     await syncSingleIssue(user.id, client, issueId);
     trackSuccess({
@@ -77,14 +89,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       data: {
         userId: user.id,
         issueId,
-        redmineTimeEntryId: res?.time_entry?.id ?? null,
+        redmineTimeEntryId: replay.timeEntryId,
       },
       metricName: "issue_timelog_add_succeeded",
       durationMetricName: "issue_timelog_add_duration",
       durationMs: Date.now() - startedAt,
     });
 
-    return Response.json({ ok: true, timeEntryId: res?.time_entry?.id ?? null });
+    return Response.json({ ok: true, timeEntryId: replay.timeEntryId });
   } catch (error) {
     const message = redmineMessageFromError(error, "Unable to add timelog");
     const status = message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? 400);

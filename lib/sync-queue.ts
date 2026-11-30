@@ -1,16 +1,20 @@
 import {
+  claimSyncItem,
+  finishSyncItem,
   getPendingSyncItems,
-  clearSyncItems,
-  incrementSyncRetries,
   type SyncQueueItem,
 } from "@/lib/offline-db";
 import {
   OFFLINE_ACCOUNT_HEADER,
+  OFFLINE_IDEMPOTENCY_HEADER,
   OFFLINE_REDMINE_BASE_URL_HEADER,
+  OFFLINE_REPLAY_PENDING_HEADER,
   OFFLINE_SCOPE_MISMATCH_HEADER,
 } from "@/src/lib/offline-scope-headers";
 
 const MAX_RETRIES = 3;
+// Leave time to settle the claim before its IndexedDB lease expires.
+const SYNC_REQUEST_TIMEOUT_MS = 45_000;
 
 // "Development" — same default used for the quick-log form
 // (app/issues/[id]/page.tsx) and the local-issue timelog route.
@@ -26,12 +30,14 @@ async function processSyncItem(item: SyncQueueItem): Promise<boolean | "deferred
       "Content-Type": "application/json",
       [OFFLINE_ACCOUNT_HEADER]: item.accountId,
       [OFFLINE_REDMINE_BASE_URL_HEADER]: item.redmineBaseUrl,
+      ...(item.idempotencyKey && { [OFFLINE_IDEMPOTENCY_HEADER]: item.idempotencyKey }),
     };
     switch (item.type) {
       case "update_status": {
         const res = await fetch(`/api/issues/${item.issueId}/status`, {
           method: "POST",
           headers,
+          signal: AbortSignal.timeout(SYNC_REQUEST_TIMEOUT_MS),
           body: JSON.stringify(item.payload),
         });
         if (res.status === 401 || res.headers.get(OFFLINE_SCOPE_MISMATCH_HEADER) === "true") return "deferred";
@@ -43,6 +49,7 @@ async function processSyncItem(item: SyncQueueItem): Promise<boolean | "deferred
         const res = await fetch(`/api/issues/${item.issueId}/assign`, {
           method: "POST",
           headers,
+          signal: AbortSignal.timeout(SYNC_REQUEST_TIMEOUT_MS),
           body: JSON.stringify(item.payload),
         });
         if (res.status === 401 || res.headers.get(OFFLINE_SCOPE_MISMATCH_HEADER) === "true") return "deferred";
@@ -54,9 +61,11 @@ async function processSyncItem(item: SyncQueueItem): Promise<boolean | "deferred
         const res = await fetch(`/api/issues/${item.issueId}/comment`, {
           method: "POST",
           headers,
+          signal: AbortSignal.timeout(SYNC_REQUEST_TIMEOUT_MS),
           body: JSON.stringify(item.payload),
         });
         if (res.status === 401 || res.headers.get(OFFLINE_SCOPE_MISMATCH_HEADER) === "true") return "deferred";
+        if (res.headers.get(OFFLINE_REPLAY_PENDING_HEADER) === "true") return "deferred";
         if (!res.ok) throw new Error(`Comment failed: ${res.status}`);
         return true;
       }
@@ -78,9 +87,11 @@ async function processSyncItem(item: SyncQueueItem): Promise<boolean | "deferred
         const res = await fetch(`/api/issues/${item.issueId}/timelog`, {
           method: "POST",
           headers,
+          signal: AbortSignal.timeout(SYNC_REQUEST_TIMEOUT_MS),
           body: JSON.stringify(normalizedPayload),
         });
         if (res.status === 401 || res.headers.get(OFFLINE_SCOPE_MISMATCH_HEADER) === "true") return "deferred";
+        if (res.headers.get(OFFLINE_REPLAY_PENDING_HEADER) === "true") return "deferred";
         if (!res.ok) throw new Error(`Time log failed: ${res.status}`);
         return true;
       }
@@ -102,47 +113,26 @@ export async function processSyncQueue(): Promise<{
   const items = await getPendingSyncItems();
   if (items.length === 0) return { synced: 0, failed: 0 };
 
-  const legacyIds = items
-    .filter((item) => !item.accountId || !item.redmineBaseUrl)
-    .map((item) => item.id)
-    .filter((id): id is number => typeof id === "number");
-  if (legacyIds.length > 0) {
-    console.warn(`[SyncQueue] Removing ${legacyIds.length} unscoped legacy item(s) to prevent cross-account replay`);
-    await clearSyncItems(legacyIds);
-  }
-  const scopedItems = items.filter((item) => Boolean(item.accountId && item.redmineBaseUrl));
-  if (scopedItems.length === 0) return { synced: 0, failed: 0 };
-
-  console.log(`[SyncQueue] Processing ${scopedItems.length} pending items...`);
-
+  const owner = crypto.randomUUID();
   let synced = 0;
   let failed = 0;
-  const successIds: number[] = [];
 
-  for (const item of scopedItems) {
-    const id = item.id ?? 0;
+  for (const { id } of items) {
+    if (id === undefined) continue;
+    const item = await claimSyncItem(id, owner);
+    if (!item) continue;
+
+    const scoped = Boolean(item.accountId && item.redmineBaseUrl);
     const result = await processSyncItem(item);
-
-    if (result === "deferred") continue;
-
-    if (result) {
-      synced++;
-      successIds.push(id);
-    } else {
-      if ((item.retries ?? 0) >= MAX_RETRIES) {
-        console.error(
-          `[SyncQueue] Item ${id} exceeded max retries (${MAX_RETRIES})`,
-        );
-        failed++;
-        successIds.push(id); // Remove permanently failed items
-      } else {
-        await incrementSyncRetries(id);
-      }
+    const exhausted = result === false && (item.retries ?? 0) >= MAX_RETRIES;
+    const remove = result === true || exhausted;
+    const outcome = result === "deferred" ? "defer" : remove ? "remove" : "retry";
+    if (!(await finishSyncItem(id, owner, outcome))) continue;
+    if (result === true && scoped) synced++;
+    if (exhausted) {
+      console.error(`[SyncQueue] Item ${id} exceeded max retries (${MAX_RETRIES})`);
+      failed++;
     }
-  }
-
-  if (successIds.length > 0) {
-    await clearSyncItems(successIds);
   }
 
   console.log(`[SyncQueue] Done: ${synced} synced, ${failed} failed`);

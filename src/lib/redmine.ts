@@ -191,16 +191,17 @@ export class RedmineClient {
     path: string,
     init?: RequestInit & {
       skipJsonContentType?: boolean;
+      retry?: boolean;
     },
   ): Promise<T> {
-    const maxAttempts = 3;
+    const maxAttempts = init?.retry === false ? 1 : 3;
     const timeoutMs = this.options.timeoutMs ?? 12000;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const { skipJsonContentType, ...requestInit } = init ?? {};
+        const { skipJsonContentType, retry: _retry, ...requestInit } = init ?? {};
         const dispatcher = await this.getDispatcher();
         const fetchInit: RequestInit & { dispatcher?: unknown } = {
           ...requestInit,
@@ -566,10 +567,11 @@ export class RedmineClient {
     });
   }
 
-  async addComment(issueId: number, comment: string): Promise<void> {
+  async addComment(issueId: number, comment: string, options?: { retry: boolean }): Promise<void> {
     await this.request(`/issues/${issueId}.json`, {
       method: "PUT",
       body: JSON.stringify({ issue: { notes: comment } }),
+      ...options,
     });
   }
 
@@ -579,9 +581,10 @@ export class RedmineClient {
     activityId: number;
     comments?: string;
     spentOn: string;
-  }): Promise<{ time_entry?: { id: number } } | null> {
+  }, options?: { retry: boolean }): Promise<{ time_entry?: { id: number } } | null> {
     return this.request<{ time_entry?: { id: number } } | null>("/time_entries.json", {
       method: "POST",
+      ...options,
       body: JSON.stringify({
         time_entry: {
           issue_id: input.issueId,

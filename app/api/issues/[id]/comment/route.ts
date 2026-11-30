@@ -1,5 +1,6 @@
 import { requireCurrentUser, requireRedmineClient } from "@/src/lib/auth";
 import { jsonError, parseJson } from "@/src/lib/http";
+import { replayOfflineAppend } from "@/src/lib/offline-replay";
 import { isRateLimited, rateLimitHeaders } from "@/src/lib/rate-limit";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
 import { commentSchema } from "@/src/lib/schemas";
@@ -60,7 +61,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       );
     }
 
-    await client.addComment(issueId, body.comment);
+    const replay = await replayOfflineAppend(
+      request,
+      { userId: user.id, baseUrl: cred.baseUrl, issueId, action: "comment" },
+      async (offlineReplay) => {
+        if (offlineReplay) {
+          await client.addComment(issueId, body.comment, { retry: false });
+        } else {
+          await client.addComment(issueId, body.comment);
+        }
+        return null;
+      },
+    );
+    if (replay instanceof Response) return replay;
     const issue = await syncSingleIssue(user.id, client, issueId);
     trackSuccess({
       event: "issue.comment.post.succeeded",
