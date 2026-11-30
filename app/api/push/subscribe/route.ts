@@ -1,6 +1,7 @@
 import { prisma } from "@/src/lib/db";
 import { requireCurrentUser } from "@/src/lib/auth";
 import { jsonError } from "@/src/lib/http";
+import { isAllowedPushEndpoint } from "@/src/lib/push-endpoint";
 
 export async function POST(request: Request) {
   try {
@@ -8,7 +9,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { endpoint, keys } = body;
 
-    if (!endpoint || !keys || !keys.p256dh || !keys.auth) {
+    if (!isAllowedPushEndpoint(endpoint) || !keys || !keys.p256dh || !keys.auth) {
       return jsonError("Invalid subscription data", 400);
     }
 

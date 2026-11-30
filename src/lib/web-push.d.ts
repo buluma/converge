@@ -14,6 +14,8 @@ declare module "web-push" {
   }
 
   interface WebPushOptions {
+    agent?: import("node:https").Agent;
+    timeout?: number;
     TTL?: number;
     vapidDetails?: VapidDetails;
     proxy?: string;
