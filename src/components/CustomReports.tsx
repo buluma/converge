@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { encodeCsvCell } from "@/src/lib/csv";
 
 interface ReportData {
   label: string;
@@ -172,17 +173,9 @@ export function exportToCSV(issues: Record<string, unknown>[], filename: string)
   
   const headers = Object.keys(issues[0]);
   const csv = [
-    headers.join(","),
-    ...issues.map((row) =>
-      headers.map((h) => {
-        const val = row[h];
-        const str = String(val ?? "");
-        return str.includes(",") || str.includes('"') 
-          ? `"${str.replace(/"/g, '""')}"` 
-          : str;
-      }).join(",")
-    ),
-  ].join("\n");
+    headers.map((header) => encodeCsvCell(header)),
+    ...issues.map((row) => headers.map((header) => encodeCsvCell(row[header]))),
+  ].map((row) => row.join(",")).join("\n");
 
   downloadFile(csv, `${filename}.csv`, "text/csv");
 }

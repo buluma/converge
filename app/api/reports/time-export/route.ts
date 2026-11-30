@@ -1,4 +1,5 @@
 import { requireCurrentUser } from "@/src/lib/auth";
+import { encodeCsvCell } from "@/src/lib/csv";
 import { prisma } from "@/src/lib/db";
 import { jsonError } from "@/src/lib/http";
 
@@ -98,7 +99,7 @@ export async function GET(request: Request) {
         "Project,Total Hours,Entries,Issues,Redmine Hours,WakaTime Hours",
         ...Array.from(byProject.entries()).map(([project, data]) => {
           const wakaHours = byWakaProject.get(project) || 0;
-          return `${project},${data.hours.toFixed(2)},${data.count},${data.issues.size},${data.hours.toFixed(2)},${wakaHours.toFixed(2)}`;
+          return `${encodeCsvCell(project)},${data.hours.toFixed(2)},${data.count},${data.issues.size},${data.hours.toFixed(2)},${wakaHours.toFixed(2)}`;
         }),
         `TOTAL,${totalHours.toFixed(2)},${totalEntries},${uniqueIssues.size},${totalHours.toFixed(2)},${totalWakaHours.toFixed(2)}`,
       ];
