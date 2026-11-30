@@ -26,7 +26,7 @@ COPY prisma.config.ts ./prisma.config.ts
 COPY prisma ./prisma
 
 # Generate Prisma client for the selected runtime database schema
-RUN bun x --bun prisma generate --schema=${PRISMA_SCHEMA}
+RUN bunx prisma generate --schema=${PRISMA_SCHEMA}
 
 # Copy source code
 COPY . .
@@ -51,7 +51,7 @@ RUN for v in NEXT_PUBLIC_APP_URL NEXT_PUBLIC_SENTRY_DSN NEXT_PUBLIC_SENTRY_ENABL
     export DATABASE_URL="postgresql://build:build@localhost:5432/build" \
       APP_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64)" \
       SESSION_SECRET="$(head -c 32 /dev/urandom | base64)" && \
-    bun --bun run build
+    bun run build
 
 # Copy public assets and static chunks into standalone output so they are served
 RUN cp -r public .next/standalone/public && \
@@ -66,4 +66,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/api/health || exit 1
 
 # Run database init and start the app via the standalone server
-CMD ["sh", "-c", "sh scripts/db-init.sh && exec bun .next/standalone/server.js"]
+CMD ["sh", "-c", "bun run db:init && exec bun .next/standalone/server.js"]

@@ -11,7 +11,7 @@ fi
 case "$DATABASE_URL_VALUE" in
   postgres://*|postgresql://*)
     echo "PostgreSQL DATABASE_URL detected, applying Prisma migrations..."
-    if ! bun x --bun prisma migrate deploy; then
+    if ! bunx prisma migrate deploy; then
       echo "Prisma migration deployment failed. Check the migration error above and the PostgreSQL recovery steps in DOCKER.md." >&2
       exit 1
     fi

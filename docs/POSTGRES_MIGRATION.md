@@ -153,7 +153,7 @@ docker compose up -d postgres
 
 ```bash
 docker compose build dashboard
-docker compose run --rm dashboard sh scripts/db-init.sh
+docker compose run --rm dashboard bun run db:init
 ```
 
 6. **Run the copy script** against the snapshot SQLite file (find your network name via `docker network ls` — both compose files share one

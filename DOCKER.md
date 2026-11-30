@@ -57,7 +57,7 @@ If a volume is still empty except for the failed first migration from an
 earlier startup attempt, mark that failed attempt rolled back and retry:
 
 ```bash
-docker compose run --rm dashboard bun x --bun prisma migrate resolve \
+docker compose run --rm dashboard bunx prisma migrate resolve \
   --rolled-back 20260414000000_add_local_issue_support
 make up
 ```
