@@ -4,6 +4,7 @@ import { requireRedmineClient } from "@/src/lib/auth";
 import {
   endOfReportDay,
   formatReportDateOnly,
+  formatUtcReportDateOnly,
   getEffectiveReportDateWindow,
   parseReportDateOnly,
   startOfReportDay,
@@ -50,6 +51,12 @@ function buildDaySeries(rawEntries: { day: string; value: number }[], windowStar
     cursor.setDate(cursor.getDate() + 1);
   }
   return out;
+}
+
+function toUtcReportDate(date: Date): Date {
+  const utcDate = new Date(0);
+  utcDate.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+  return utcDate;
 }
 
 function parseAssignees(value: string | null): string[] {
@@ -128,6 +135,15 @@ export async function GET(request: Request) {
       });
     }
 
+    // Time entries store calendar dates at UTC midnight.
+    const timeEntryWhere: Prisma.TimeEntryWhereInput = {
+      issue: issueWhere,
+      spentOn: {
+        gte: toUtcReportDate(windowStart),
+        lte: toUtcReportDate(windowEnd),
+      },
+    };
+
     // Run heavy report queries in sequence to avoid connection-pool starvation under load.
     const statusDist = await prisma.issue.groupBy({
       by: ["statusName"],
@@ -193,49 +209,25 @@ export async function GET(request: Request) {
     });
     const timeEntriesByDay = await prisma.timeEntry.groupBy({
       by: ["spentOn"],
-      where: {
-        issue: issueWhere,
-        spentOn: {
-          gte: windowStart,
-          lte: windowEnd,
-        },
-      },
+      where: timeEntryWhere,
       _sum: { hours: true },
       _count: { id: true },
     });
     const timeEntriesTotal = await prisma.timeEntry.aggregate({
-      where: {
-        issue: issueWhere,
-        spentOn: {
-          gte: windowStart,
-          lte: windowEnd,
-        },
-      },
+      where: timeEntryWhere,
       _sum: { hours: true },
       _count: { id: true },
     });
     const timeEntriesByActivity = await prisma.timeEntry.groupBy({
       by: ["activityName"],
-      where: {
-        issue: issueWhere,
-        spentOn: {
-          gte: windowStart,
-          lte: windowEnd,
-        },
-      },
+      where: timeEntryWhere,
       _sum: { hours: true },
       _count: { id: true },
       orderBy: { _sum: { hours: "desc" } },
     });
     const timeEntriesByUser = await prisma.timeEntry.groupBy({
       by: ["authorName"],
-      where: {
-        issue: issueWhere,
-        spentOn: {
-          gte: windowStart,
-          lte: windowEnd,
-        },
-      },
+      where: timeEntryWhere,
       _sum: { hours: true },
       _count: { id: true },
       orderBy: { _sum: { hours: "desc" } },
@@ -259,13 +251,7 @@ export async function GET(request: Request) {
       },
     });
     const recentTimeEntries = await prisma.timeEntry.findMany({
-      where: {
-        issue: issueWhere,
-        spentOn: {
-          gte: windowStart,
-          lte: windowEnd,
-        },
-      },
+      where: timeEntryWhere,
       orderBy: { spentOn: "desc" },
       take: 20,
       select: {
@@ -325,7 +311,7 @@ export async function GET(request: Request) {
     }));
 
     const timeDayEntries = timeEntriesByDay.map(t => ({
-      day: formatReportDateOnly(t.spentOn),
+      day: formatUtcReportDateOnly(t.spentOn),
       value: Number((t._sum.hours ?? 0).toFixed(1)),
     }));
 
