@@ -979,8 +979,8 @@ describe("project-day ownership across tickets", () => {
     expect(result.matched.map((m) => m.ticketId)).toEqual(["w1"]);
   });
 
-  it("matches ownership on any project in a merged entry, normalized", async () => {
-    mockIssueFindMany.mockResolvedValue([localIssue("t2", 2, "SL2", ["buluma/SL2"])]);
+  it("matches legacy ownership on any project in a merged entry, normalized", async () => {
+    mockIssueFindMany.mockResolvedValue([]);
     mockWakaFindMany.mockResolvedValue([wakaRow("2026-09-12", [{ name: "SL2", total_seconds: 3600 }])]);
     mockTimeEntryFindMany.mockResolvedValue([loggedOn(lastWeek, { project: ".pi, buluma/SL2" })]);
 
@@ -1051,7 +1051,42 @@ describe("project-day ownership across tickets", () => {
     });
   });
 
-  it("still finds the owner of a \", \" name in a legacy comma-joined list", async () => {
+  it("uses an explicit compound link and falls back to legacy ownership for separate projects", async () => {
+    mockIssueFindMany.mockResolvedValue([localIssue("w2", 99, "Compound project", ["Alpha, Beta"])]);
+    mockWakaFindMany.mockResolvedValue([
+      wakaRow("2026-09-12", [
+        { name: "Alpha", total_seconds: 3600 },
+        { name: "Beta", total_seconds: 7200 },
+        { name: "Alpha, Beta", total_seconds: 1800 },
+      ]),
+    ]);
+    mockTimeEntryFindMany.mockResolvedValue([loggedOn(lastWeek, { project: "Alpha, Beta" })]);
+
+    const result = await correlateWakaTime(USER_ID, { start: "2026-09-12", end: "2026-09-12" });
+
+    const byTicket = Object.fromEntries(result.matched.map((m) => [m.ticketId, m]));
+    expect(byTicket.w1.perDay).toEqual([{ date: "2026-09-12", seconds: 10800 }]);
+    expect(byTicket.w2.perDay).toEqual([{ date: "2026-09-12", seconds: 1800 }]);
+  });
+
+  it("keeps verified compound ownership after its link moves despite an earlier legacy guess", async () => {
+    const verifiedOwner = { ...lastWeek, id: "verified", localIssueNumber: 94 };
+    mockIssueFindMany.mockResolvedValue([localIssue("w2", 99, "Compound project", ["Alpha, Beta"])]);
+    mockWakaFindMany.mockResolvedValue([
+      wakaRow("2026-09-12", [{ name: "Alpha, Beta", total_seconds: 1800 }]),
+    ]);
+    mockTimeEntryFindMany.mockResolvedValue([
+      loggedOn(lastWeek, { project: "Alpha, Beta" }),
+      loggedOn(verifiedOwner, { project: '["Alpha, Beta"]', createdAt: "2026-09-12T19:00:00Z" }),
+    ]);
+
+    const result = await correlateWakaTime(USER_ID, { start: "2026-09-12", end: "2026-09-12" });
+
+    expect(result.matched.map((m) => m.ticketId)).toEqual(["verified"]);
+    expect(result.matched[0].alreadyLoggedDates).toEqual(["2026-09-12"]);
+  });
+
+  it("falls back to a legacy compound owner when only the simple project has an exact link", async () => {
     // Rows written before the JSON form: "Beta, Acme-Prod-Optimization" and
     // "Acme-Prod-Optimization" joined into one string.
     thisWeekHoldsTheLink();
@@ -1067,7 +1102,9 @@ describe("project-day ownership across tickets", () => {
 
     const result = await correlateWakaTime(USER_ID, { start: "2026-09-12", end: "2026-09-12" });
 
-    expect(result.matched.map((m) => m.ticketId)).toEqual(["w1"]);
+    const byTicket = Object.fromEntries(result.matched.map((m) => [m.ticketId, m]));
+    expect(byTicket.w1.perDay).toEqual([{ date: "2026-09-12", seconds: 2 * 3600 }]);
+    expect(byTicket.w2.perDay).toEqual([{ date: "2026-09-12", seconds: 3600 }]);
   });
 
   it("keeps a project that is only part of another logged name with its own ticket", async () => {
