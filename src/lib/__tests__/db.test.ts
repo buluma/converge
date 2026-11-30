@@ -108,6 +108,16 @@ describe("database utilities", () => {
       expect(prisma).toBeDefined();
     });
 
+    it("creates the offline append receipt table before replay can use it on SQLite", async () => {
+      vi.stubEnv("DATABASE_URL", "file::memory:");
+      const { offlineAppendReceiptsReady } = await import("@/src/lib/db");
+      await offlineAppendReceiptsReady;
+
+      expect(mockExecuteRawUnsafe).toHaveBeenCalledWith(
+        expect.stringContaining('CREATE TABLE IF NOT EXISTS "OfflineAppendReceipt"'),
+      );
+    });
+
     it("creates WebhookSubscription and WebhookDelivery tables for SQLite", async () => {
       await import("@/src/lib/db");
       // ensureRuntimeTables is fire-and-forget with many awaits; drain the microtask queue

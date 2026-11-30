@@ -34,6 +34,7 @@ export interface SyncQueueItem {
   createdAt: string;
   retries: number;
   idempotencyKey?: string;
+  needsAttention?: boolean;
   claim?: { owner: string; expiresAt: number };
   accountId?: string;
   redmineBaseUrl?: string;
@@ -178,7 +179,8 @@ export async function enqueueSync(
 
 export async function getPendingSyncItems(): Promise<SyncQueueItem[]> {
   const db = await getDB();
-  return db.getAll("syncQueue");
+  const items: SyncQueueItem[] = await db.getAll("syncQueue");
+  return items.filter((item) => !item.needsAttention);
 }
 
 export async function claimSyncItem(id: number, owner: string): Promise<SyncQueueItem | undefined> {
@@ -186,7 +188,7 @@ export async function claimSyncItem(id: number, owner: string): Promise<SyncQueu
   const tx = db.transaction("syncQueue", "readwrite");
   const item: SyncQueueItem | undefined = await tx.store.get(id);
   const now = Date.now();
-  if (!item || (item.claim && item.claim.expiresAt > now)) {
+  if (!item || item.needsAttention || (item.claim && item.claim.expiresAt > now)) {
     await tx.done;
     return;
   }
@@ -200,7 +202,7 @@ export async function claimSyncItem(id: number, owner: string): Promise<SyncQueu
 export async function finishSyncItem(
   id: number,
   owner: string,
-  outcome: "remove" | "retry" | "defer",
+  outcome: "remove" | "retry" | "defer" | "needs_attention",
 ): Promise<boolean> {
   const db = await getDB();
   const tx = db.transaction("syncQueue", "readwrite");
@@ -212,6 +214,7 @@ export async function finishSyncItem(
     } else {
       delete item.claim;
       if (outcome === "retry") item.retries = (item.retries ?? 0) + 1;
+      if (outcome === "needs_attention") item.needsAttention = true;
       await tx.store.put(item);
     }
   }

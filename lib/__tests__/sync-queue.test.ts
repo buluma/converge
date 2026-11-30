@@ -57,6 +57,7 @@ vi.mock("idb", () => {
 });
 
 vi.mock("@/src/lib/db", () => ({
+  offlineAppendReceiptsReady: Promise.resolve(),
   prisma: {
     userRedmineCredential: {
       findUnique: async () => ({ isActive: true, baseUrl: active.redmineBaseUrl }),
@@ -244,16 +245,24 @@ describe("offline queue replay", () => {
     expect(queue.get(1)?.claim).toBeUndefined();
   });
 
-  it("keeps an uncertain Redmine response queued without sending the mutation twice", async () => {
+  it("marks an unresolved Redmine outcome as needing attention after bounded retries", async () => {
     const tab = await openContext();
     await tab.enqueueSync("123", "comment", { comment: "note" }, scope);
     addComment.mockRejectedValueOnce(new TypeError("Redmine connection lost"));
-    vi.stubGlobal("fetch", vi.fn(post));
+    const fetch = vi.fn(post);
+    vi.stubGlobal("fetch", fetch);
 
-    await tab.processSyncQueue();
-    await tab.processSyncQueue();
+    for (const retries of [1, 2, 3]) {
+      expect(await tab.processSyncQueue()).toEqual({ synced: 0, failed: 0 });
+      expect(queue.get(1)?.retries).toBe(retries);
+    }
+    expect(await tab.processSyncQueue()).toEqual({ synced: 0, failed: 1 });
+    expect(queue.get(1)).toMatchObject({ needsAttention: true, idempotencyKey: expect.any(String) });
+    expect(queue.get(1)?.claim).toBeUndefined();
 
-    expect(queue.get(1)?.retries).toBe(0);
+    const worker = await openContext();
+    expect(await worker.processSyncQueue()).toEqual({ synced: 0, failed: 0 });
+    expect(fetch).toHaveBeenCalledTimes(4);
     expect(addComment).toHaveBeenCalledTimes(1);
   });
 

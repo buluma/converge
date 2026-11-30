@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { prisma } from "@/src/lib/db";
+import { offlineAppendReceiptsReady, prisma } from "@/src/lib/db";
 import { jsonError } from "@/src/lib/http";
 import { OFFLINE_IDEMPOTENCY_HEADER, OFFLINE_REPLAY_PENDING_HEADER } from "@/src/lib/offline-scope-headers";
 import { redmineStatusFromError } from "@/src/lib/redmine";
@@ -35,6 +35,7 @@ export async function replayOfflineAppend(
   const id = createHash("sha256").update(JSON.stringify([
     redmineCatalogScope(scope.userId, scope.baseUrl), scope.issueId, scope.action, key.toLowerCase(),
   ])).digest("hex");
+  await offlineAppendReceiptsReady;
   const receipts = prisma.offlineAppendReceipt;
   try {
     await receipts.create({ data: { id } });

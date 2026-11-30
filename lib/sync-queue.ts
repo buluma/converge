@@ -20,7 +20,7 @@ const SYNC_REQUEST_TIMEOUT_MS = 45_000;
 // (app/issues/[id]/page.tsx) and the local-issue timelog route.
 const DEFAULT_LOG_TIME_ACTIVITY_ID = 31;
 
-async function processSyncItem(item: SyncQueueItem): Promise<boolean | "deferred"> {
+async function processSyncItem(item: SyncQueueItem): Promise<boolean | "deferred" | "pending"> {
   try {
     if (!item.accountId || !item.redmineBaseUrl) {
       console.warn(`[SyncQueue] Ignoring unscoped legacy item ${item.id ?? "unknown"}`);
@@ -65,7 +65,7 @@ async function processSyncItem(item: SyncQueueItem): Promise<boolean | "deferred
           body: JSON.stringify(item.payload),
         });
         if (res.status === 401 || res.headers.get(OFFLINE_SCOPE_MISMATCH_HEADER) === "true") return "deferred";
-        if (res.headers.get(OFFLINE_REPLAY_PENDING_HEADER) === "true") return "deferred";
+        if (res.headers.get(OFFLINE_REPLAY_PENDING_HEADER) === "true") return "pending";
         if (!res.ok) throw new Error(`Comment failed: ${res.status}`);
         return true;
       }
@@ -91,7 +91,7 @@ async function processSyncItem(item: SyncQueueItem): Promise<boolean | "deferred
           body: JSON.stringify(normalizedPayload),
         });
         if (res.status === 401 || res.headers.get(OFFLINE_SCOPE_MISMATCH_HEADER) === "true") return "deferred";
-        if (res.headers.get(OFFLINE_REPLAY_PENDING_HEADER) === "true") return "deferred";
+        if (res.headers.get(OFFLINE_REPLAY_PENDING_HEADER) === "true") return "pending";
         if (!res.ok) throw new Error(`Time log failed: ${res.status}`);
         return true;
       }
@@ -124,13 +124,17 @@ export async function processSyncQueue(): Promise<{
 
     const scoped = Boolean(item.accountId && item.redmineBaseUrl);
     const result = await processSyncItem(item);
-    const exhausted = result === false && (item.retries ?? 0) >= MAX_RETRIES;
-    const remove = result === true || exhausted;
-    const outcome = result === "deferred" ? "defer" : remove ? "remove" : "retry";
+    const exhausted = (result === false || result === "pending") && (item.retries ?? 0) >= MAX_RETRIES;
+    let outcome: Parameters<typeof finishSyncItem>[2] = "retry";
+    if (result === "deferred") outcome = "defer";
+    if (result === true || exhausted) outcome = "remove";
+    if (exhausted && result === "pending") outcome = "needs_attention";
     if (!(await finishSyncItem(id, owner, outcome))) continue;
     if (result === true && scoped) synced++;
     if (exhausted) {
-      console.error(`[SyncQueue] Item ${id} exceeded max retries (${MAX_RETRIES})`);
+      console.error(outcome === "needs_attention"
+        ? `[SyncQueue] Item ${id} needs attention. Redmine could not confirm whether the action was applied.`
+        : `[SyncQueue] Item ${id} exceeded max retries (${MAX_RETRIES})`);
       failed++;
     }
   }

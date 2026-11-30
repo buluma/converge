@@ -239,8 +239,18 @@ async function ensureRuntimeTables(): Promise<void> {
 const isProductionBuild =
   process.env.NEXT_PHASE === "phase-production-build" || process.env.npm_lifecycle_event === "build";
 
+export const offlineAppendReceiptsReady = !isProductionBuild && isSqliteMode()
+  ? configureSqlitePragmas().then(() => prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "OfflineAppendReceipt" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "completed" BOOLEAN NOT NULL DEFAULT false,
+        "timeEntryId" INTEGER
+      );
+    `))
+  : Promise.resolve();
+
 if (!isProductionBuild) {
-  void configureSqlitePragmas()
+  void offlineAppendReceiptsReady
     .then(() => ensureRuntimeTables())
     .catch((error) => {
       trackFailure({ event: "db.runtime_tables.failed", error, metricName: "db_runtime_tables_failed" });

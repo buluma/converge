@@ -75,14 +75,16 @@ export interface SyncQueueItem {
   payload: Record<string, unknown>;
   createdAt: string; // ISO timestamp
   retries: number;
+  idempotencyKey?: string;
+  needsAttention?: boolean;
   accountId: string;
   redmineBaseUrl: string;
 }
 ```
 
-There is no `status` field on the item itself — a pending item simply exists in
-the `syncQueue` object store; a successfully flushed (or permanently failed)
-item is deleted from it.
+Successful items are deleted from the `syncQueue` object store. Items whose
+Redmine outcome stays unconfirmed are retained with `needsAttention: true`
+after the retry limit.
 
 ## Usage
 
@@ -227,14 +229,15 @@ Key points:
 
 ## Debugging
 
-### View Pending Sync Items
+### Inspect the Sync Queue
 
 ```javascript
 // In browser console
-const db = await idb.openDB("converge-offline", 1);
+const db = await idb.openDB("converge-offline");
 const tx = db.transaction("syncQueue", "readonly");
 const items = await tx.store.getAll();
-console.log("Pending items:", items);
+console.log("Pending items:", items.filter((item) => !item.needsAttention));
+console.log("Items needing attention:", items.filter((item) => item.needsAttention));
 ```
 
 ### Force Sync
@@ -309,3 +312,19 @@ normalized during migration so already queued actions remain replayable.
 - [ ] Priority-based queue processing
 - [ ] Selective sync (only certain item types)
 - [ ] Queue size warnings and pruning
+
+## Offline append receipts
+
+Browser comments and time entries carry a persisted idempotency key. Converge
+stores a receipt before sending the append to Redmine and saves the result
+before replying. If Redmine's outcome is uncertain, subsequent flushes check
+the receipt. An outcome that stays pending through four failed attempts is
+reported as a sync failure in the console, and the browser retains the item
+with `needsAttention: true` for inspection. Automatic flushes skip that item.
+Inspect the issue in Redmine to establish whether the action was applied.
+
+The receipt table grows with offline append submissions. Receipts are retained
+indefinitely because browser queues have no age limit. A retry can arrive
+arbitrarily late, and deleting its receipt could append a duplicate comment or
+time entry. Receipts store a hashed identifier, completion flag, and optional
+time entry ID.
