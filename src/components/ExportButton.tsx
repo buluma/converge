@@ -73,63 +73,80 @@ function exportCSV(issues: ExportOptions["issues"], t: I18nContextType["t"], for
 }
 
 function printIssues(issues: ExportOptions["issues"], t: I18nContextType["t"], formatDate: I18nContextType["formatDate"]) {
-  const html = `
-<!DOCTYPE html>
-<html>
-<head>
-  <title>${t("export.reportTitle")}</title>
-  <style>
-    body { font-family: system-ui, sans-serif; padding: 2rem; }
-    h1 { margin-bottom: 1rem; }
-    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
-    th, td { border: 1px solid #ccc; padding: 0.5rem; text-align: left; }
-    th { background: #f5f5f5; }
-    tr:nth-child(even) { background: #fafafa; }
-    .print-date { color: #666; margin-bottom: 1rem; }
-    @media print {
-      body { padding: 0; }
-      button { display: none; }
-    }
-  </style>
-</head>
-<body>
-  <h1>${t("export.reportTitle")}</h1>
-  <p class="print-date">${t("export.generatedAt", { date: new Date().toLocaleString() })}</p>
-  <table>
-    <thead>
-      <tr>
-        <th>${t("export.colId")}</th>
-        <th>${t("export.colSubject")}</th>
-        <th>${t("export.colStatus")}</th>
-        <th>${t("export.colPriority")}</th>
-        <th>${t("export.colProject")}</th>
-        <th>${t("export.colAssignee")}</th>
-        <th>${t("export.colDue")}</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${issues.map((i) => `
-        <tr>
-          <td>${issueDisplayId(i)}</td>
-          <td>${i.subject}</td>
-          <td>${i.statusName}</td>
-          <td>${i.priorityName ?? "-"}</td>
-          <td>${i.projectName ?? "-"}</td>
-          <td>${i.assignedToName ?? "-"}</td>
-          <td>${i.dueDate ? formatDate(i.dueDate) : "-"}</td>
-        </tr>
-      `).join("")}
-    </tbody>
-  </table>
-  <button onclick="window.print()">${t("export.printBtnAction")}</button>
-  <script>window.onload = () => window.print();</script>
-</body>
-</html>
-  `;
-
   const win = window.open("", "_blank");
-  if (win) {
-    win.document.write(html);
-    win.document.close();
+  if (!win) return;
+
+  const doc = win.document;
+  if (!doc.doctype) {
+    doc.insertBefore(doc.implementation.createDocumentType("html", "", ""), doc.documentElement);
+  }
+
+  const reportTitle = t("export.reportTitle");
+  const title = doc.createElement("title");
+  title.textContent = reportTitle;
+  const style = doc.createElement("style");
+  style.textContent = `
+      body { font-family: system-ui, sans-serif; padding: 2rem; }
+      h1 { margin-bottom: 1rem; }
+      table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+      th, td { border: 1px solid #ccc; padding: 0.5rem; text-align: left; }
+      th { background: #f5f5f5; }
+      tr:nth-child(even) { background: #fafafa; }
+      .print-date { color: #666; margin-bottom: 1rem; }
+      @media print {
+        body { padding: 0; }
+        button { display: none; }
+      }
+  `;
+  doc.head.replaceChildren(title, style);
+
+  const heading = doc.createElement("h1");
+  heading.textContent = reportTitle;
+  const printDate = doc.createElement("p");
+  printDate.className = "print-date";
+  printDate.textContent = t("export.generatedAt", { date: new Date().toLocaleString() });
+
+  const table = doc.createElement("table");
+  const header = table.createTHead().insertRow();
+  for (const key of [
+    "export.colId",
+    "export.colSubject",
+    "export.colStatus",
+    "export.colPriority",
+    "export.colProject",
+    "export.colAssignee",
+    "export.colDue",
+  ] as const) {
+    const cell = doc.createElement("th");
+    cell.textContent = t(key);
+    header.append(cell);
+  }
+
+  const body = table.createTBody();
+  for (const issue of issues) {
+    const row = body.insertRow();
+    for (const value of [
+      issueDisplayId(issue),
+      issue.subject,
+      issue.statusName,
+      issue.priorityName ?? "-",
+      issue.projectName ?? "-",
+      issue.assignedToName ?? "-",
+      issue.dueDate ? formatDate(issue.dueDate) : "-",
+    ]) {
+      row.insertCell().textContent = value;
+    }
+  }
+
+  const printButton = doc.createElement("button");
+  printButton.textContent = t("export.printBtnAction");
+  const print = () => win.print();
+  printButton.addEventListener("click", print);
+  doc.body.replaceChildren(heading, printDate, table, printButton);
+
+  if (doc.readyState === "complete") {
+    print();
+  } else {
+    win.addEventListener("load", print, { once: true });
   }
 }
