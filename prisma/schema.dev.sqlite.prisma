@@ -25,6 +25,7 @@ model User {
   timeEntries           TimeEntry[]
   syncState             SyncState?
   syncJobs              SyncJob[]
+  syncFailures          IncrementalSyncFailure[]
   favorites             Favorite[]
   savedViews            SavedView[]
   customReports         CustomReport[]
@@ -375,6 +376,15 @@ model SyncState {
   lastError             String?
   runningJobId          String?
   updatedAt             DateTime  @updatedAt
+}
+
+model IncrementalSyncFailure {
+  userId         String
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  redmineBaseUrl String
+  redmineIssueId Int
+
+  @@id([userId, redmineBaseUrl, redmineIssueId])
 }
 
 model SyncJob {

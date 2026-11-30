@@ -362,63 +362,20 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
           ? twentyFourHoursAgo
           : undefined;
 
-    // Captured before the fetch, not after — see markSyncState's
-    // syncStartedAt doc comment.
-    const syncStartedAt = new Date();
-    const issueList = await client.listIssues(env.redmineSyncIssueScope, incrementalSince);
+    const isIncremental = job.jobType === "incremental";
+    const connection = { userId: job.userId, redmineBaseUrl: client.normalizedBaseUrl };
+    const pendingFailures = isIncremental
+      ? await prisma.incrementalSyncFailure.findMany({
+          where: connection,
+          select: { redmineIssueId: true },
+        })
+      : [];
+
     const seenRemoteIssueIds = new Set<number>();
-
-    // redmineDate() (redmine.ts) filters `updated_on` at day granularity, not
-    // timestamp granularity — every incremental tick re-lists every issue
-    // touched *today*, not just since the last poll. syncSingleIssue does a
-    // full detail GET plus several upserts per issue, so on a busy project
-    // that's real amplification, worse as the day goes on. Compare each
-    // listed issue's updated_on against what's already cached and skip the
-    // ones that plainly haven't changed since we last synced them. Only for
-    // incremental — full_manual intentionally re-walks everything to also
-    // prune stale time entries/attachments/relations (pruneTimeEntries etc.
-    // below), which this shortcut would defeat.
-    let cachedUpdatedOnByRemoteId: Map<number, Date> | null = null;
-    if (job.jobType === "incremental") {
-      const remoteIds = issueList
-        .map((raw) => asNumber(asObject(raw).id))
-        .filter((id): id is number => id != null);
-      const cached = remoteIds.length > 0
-        ? await prisma.issue.findMany({
-            where: { userId: job.userId, redmineBaseUrl: client.normalizedBaseUrl, redmineIssueId: { in: remoteIds } },
-            select: { redmineIssueId: true, updatedOnRemote: true },
-          })
-        : [];
-      cachedUpdatedOnByRemoteId = new Map(
-        cached
-          .filter((c): c is typeof c & { redmineIssueId: number } => c.redmineIssueId != null)
-          .map((c) => [c.redmineIssueId, c.updatedOnRemote])
-      );
-    }
-
-    // One issue's failure (a persistent 429/timeout after RedmineClient's own
-    // retries, a malformed payload) used to propagate straight out of this
-    // loop and abort the whole job — every issue after the failing one in
-    // this page simply never synced that run, with seenRemoteIssueIds so far
-    // discarded. Isolate each issue instead: log it, keep going, and let the
-    // job still complete for everything that did sync — a single bad issue
-    // will just retry on the next tick along with everything else.
     const failedRemoteIssueIds: number[] = [];
 
-    for (const issueRaw of issueList) {
-      const remoteId = asNumber(asObject(issueRaw).id);
-      if (!remoteId) {
-        continue;
-      }
-      seenRemoteIssueIds.add(remoteId);
-
-      if (
-        cachedUpdatedOnByRemoteId &&
-        isUnchangedSinceLastSync(asDate(asObject(issueRaw).updated_on), cachedUpdatedOnByRemoteId.get(remoteId))
-      ) {
-        continue;
-      }
-
+    async function processIssue(remoteId: number, isRetry = false) {
+      const failureKey = { ...connection, redmineIssueId: remoteId };
       try {
         await syncSingleIssue(job.userId, client, remoteId, {
           pruneTimeEntries: job.jobType === "full_manual",
@@ -431,7 +388,75 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
       } catch (error) {
         failedRemoteIssueIds.push(remoteId);
         logEvent("sync.job.issue_failed", { userId: job.userId, jobId, remoteIssueId: remoteId, error }, "warn");
+        // A retry already has a durable entry. Save new failures before advancing the watermark.
+        if (isIncremental && !isRetry) {
+          await prisma.incrementalSyncFailure.upsert({
+            where: { userId_redmineBaseUrl_redmineIssueId: failureKey },
+            create: failureKey,
+            update: {},
+          });
+        }
+        return;
       }
+
+      if (isRetry) {
+        await prisma.incrementalSyncFailure.deleteMany({ where: failureKey });
+      }
+    }
+
+    // Capture the watermark before any issue fetch, including direct retries.
+    const syncStartedAt = new Date();
+    const retriedIds = new Set(pendingFailures.map(({ redmineIssueId }) => redmineIssueId));
+    for (const remoteId of retriedIds) {
+      seenRemoteIssueIds.add(remoteId);
+      await processIssue(remoteId, true);
+    }
+
+    const issueList = await client.listIssues(env.redmineSyncIssueScope, incrementalSince);
+
+    // redmineDate() (redmine.ts) filters `updated_on` at day granularity, not
+    // timestamp granularity — every incremental tick re-lists every issue
+    // touched *today*, not just since the last poll. syncSingleIssue does a
+    // full detail GET plus several upserts per issue, so on a busy project
+    // that's real amplification, worse as the day goes on. Compare each
+    // listed issue's updated_on against what's already cached and skip the
+    // ones that plainly haven't changed since we last synced them. Only for
+    // incremental — full_manual intentionally re-walks everything to also
+    // prune stale time entries/attachments/relations (pruneTimeEntries etc.
+    // below), which this shortcut would defeat.
+    let cachedUpdatedOnByRemoteId: Map<number, Date> | null = null;
+    if (isIncremental) {
+      const remoteIds = issueList
+        .map((raw) => asNumber(asObject(raw).id))
+        .filter((id): id is number => id != null);
+      const cached = remoteIds.length > 0
+        ? await prisma.issue.findMany({
+            where: { ...connection, redmineIssueId: { in: remoteIds } },
+            select: { redmineIssueId: true, updatedOnRemote: true },
+          })
+        : [];
+      cachedUpdatedOnByRemoteId = new Map(
+        cached
+          .filter((c): c is typeof c & { redmineIssueId: number } => c.redmineIssueId != null)
+          .map((c) => [c.redmineIssueId, c.updatedOnRemote])
+      );
+    }
+
+    for (const issueRaw of issueList) {
+      const remoteId = asNumber(asObject(issueRaw).id);
+      if (!remoteId || retriedIds.has(remoteId)) {
+        continue;
+      }
+      seenRemoteIssueIds.add(remoteId);
+
+      if (
+        cachedUpdatedOnByRemoteId &&
+        isUnchangedSinceLastSync(asDate(asObject(issueRaw).updated_on), cachedUpdatedOnByRemoteId.get(remoteId))
+      ) {
+        continue;
+      }
+
+      await processIssue(remoteId);
     }
 
     // The "assigned" scope's Redmine query is assigned_to_id=me, so an issue
@@ -443,13 +468,14 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
     // the issue's cached assignee no longer matches "me" and it drops out
     // of this set on its own.
     if (env.redmineSyncIssueScope === "assigned") {
+      let checkedCount = 0;
+      let recheckList: Awaited<ReturnType<RedmineClient["listIssuesByIds"]>> = [];
       try {
         const me = await client.getCurrentUser();
         const cachedMine = await prisma.issue.findMany({
           where: {
-            userId: job.userId,
+            ...connection,
             source: "redmine",
-            redmineBaseUrl: client.normalizedBaseUrl,
             assignedToId: me.id,
             redmineIssueId: { not: null },
           },
@@ -460,39 +486,28 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
           .filter((id): id is number => id != null && !seenRemoteIssueIds.has(id));
 
         if (missingIds.length > 0) {
-          const recheckList = await client.listIssuesByIds(missingIds);
-          for (const issueRaw of recheckList) {
-            const remoteId = asNumber(asObject(issueRaw).id);
-            if (!remoteId || seenRemoteIssueIds.has(remoteId)) {
-              continue;
-            }
-            seenRemoteIssueIds.add(remoteId);
-            try {
-              await syncSingleIssue(job.userId, client, remoteId, {
-                pruneTimeEntries: job.jobType === "full_manual",
-                pruneAttachments: true,
-                pruneRelations: true,
-                sendNotifications: env.slackNotifyEnabled,
-                sendPush: true,
-                sendWebhooks: true,
-              });
-            } catch (error) {
-              failedRemoteIssueIds.push(remoteId);
-              logEvent("sync.job.issue_failed", { userId: job.userId, jobId, remoteIssueId: remoteId, error }, "warn");
-            }
-          }
-          logEvent("sync.job.recheck_reassigned", {
-            userId: job.userId,
-            jobId,
-            checkedCount: missingIds.length,
-            foundCount: recheckList.length,
-          });
+          recheckList = await client.listIssuesByIds(missingIds);
+          checkedCount = missingIds.length;
         }
       } catch (error) {
-        // Non-fatal: the main scoped sync above already succeeded. Losing
-        // this pass just means reassignment detection reverts to waiting
-        // for the next full_manual pull, not a failed sync job.
         logEvent("sync.job.recheck_failed", { userId: job.userId, jobId, error }, "warn");
+      }
+
+      for (const issueRaw of recheckList) {
+        const remoteId = asNumber(asObject(issueRaw).id);
+        if (!remoteId || seenRemoteIssueIds.has(remoteId)) {
+          continue;
+        }
+        seenRemoteIssueIds.add(remoteId);
+        await processIssue(remoteId);
+      }
+      if (checkedCount > 0) {
+        logEvent("sync.job.recheck_reassigned", {
+          userId: job.userId,
+          jobId,
+          checkedCount,
+          foundCount: recheckList.length,
+        });
       }
     }
 

@@ -14,6 +14,7 @@ const {
   mockIssueUpsert,
   mockIssueAttachmentDeleteMany,
   mockIssueRelationDeleteMany,
+  pendingIssueIds,
 } = vi.hoisted(() => ({
   mockSyncJobFindUnique: vi.fn(),
   mockSyncJobUpdate: vi.fn(),
@@ -28,10 +29,20 @@ const {
   mockIssueUpsert: vi.fn(),
   mockIssueAttachmentDeleteMany: vi.fn(),
   mockIssueRelationDeleteMany: vi.fn(),
+  pendingIssueIds: new Set<number>(),
 }));
 
 vi.mock("@/src/lib/db", () => ({
   prisma: {
+    incrementalSyncFailure: {
+      findMany: async () => Array.from(pendingIssueIds, (redmineIssueId) => ({ redmineIssueId })),
+      upsert: async ({ create }: { create: { redmineIssueId: number } }) => {
+        pendingIssueIds.add(create.redmineIssueId);
+      },
+      deleteMany: async ({ where }: { where: { redmineIssueId: number } }) => {
+        pendingIssueIds.delete(where.redmineIssueId);
+      },
+    },
     syncJob: { findUnique: mockSyncJobFindUnique, update: mockSyncJobUpdate },
     syncState: { upsert: mockSyncStateUpsert, findUnique: mockSyncStateFindUnique },
     userRedmineCredential: { findUnique: mockCredentialFindUnique },
@@ -109,6 +120,7 @@ describe("isUnchangedSinceLastSync", () => {
 describe("executeSyncJob incremental watermark", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    pendingIssueIds.clear();
     listIssuesMock.mockResolvedValue([]);
     mockIssueFindMany.mockResolvedValue([]);
     mockSyncJobFindUnique.mockResolvedValue({
@@ -158,6 +170,7 @@ describe("executeSyncJob incremental watermark", () => {
 describe("executeSyncJob skips unchanged issues on incremental ticks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    pendingIssueIds.clear();
     mockSyncJobUpdate.mockResolvedValue({});
     mockSyncStateUpsert.mockResolvedValue({});
     mockSyncStateFindUnique.mockResolvedValue({ lastIncrementalSyncAt: null });
@@ -208,6 +221,7 @@ describe("executeSyncJob skips unchanged issues on incremental ticks", () => {
 describe("executeSyncJob isolates a single issue's failure", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    pendingIssueIds.clear();
     mockSyncJobUpdate.mockResolvedValue({});
     mockSyncStateUpsert.mockResolvedValue({});
     mockSyncStateFindUnique.mockResolvedValue({ lastIncrementalSyncAt: null });
@@ -269,5 +283,84 @@ describe("executeSyncJob isolates a single issue's failure", () => {
     expect(mockSyncJobUpdate).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "failed" }) })
     );
+
+    advanceToNextIncrementalRun();
+    listIssuesMock.mockResolvedValue([]);
+    getIssueMock.mockClear();
+    await executeSyncJob(NEXT_JOB_ID);
+
+    expect(getIssueMock).toHaveBeenCalledExactlyOnceWith(2, expect.any(Array));
+    expect(pendingIssueIds).toEqual(new Set([2]));
+    expect(mockSyncJobUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ error: "1 issue(s) failed to sync this run: 2" }) })
+    );
+  });
+
+  const remoteIssue = {
+    id: 42,
+    subject: "Retry me",
+    updated_on: "2020-06-20T10:00:00Z",
+    status: { id: 1, name: "New" },
+  };
+
+  const NEXT_JOB_ID = "job-2";
+
+  function advanceToNextIncrementalRun() {
+    const success = mockSyncStateUpsert.mock.calls.findLast(
+      ([args]) => args.update.lastSyncStatus === "success"
+    );
+    const watermark = success?.[0].update.lastIncrementalSyncAt;
+    expect(watermark).toBeInstanceOf(Date);
+    mockSyncStateFindUnique.mockResolvedValue({ lastIncrementalSyncAt: watermark });
+    mockSyncJobFindUnique.mockResolvedValue({
+      id: NEXT_JOB_ID, userId: USER_ID, jobType: "incremental", status: "pending",
+    });
+    return watermark;
+  }
+
+  it("retries a detail failure after the issue falls outside the updated_on window", async () => {
+    listIssuesMock.mockImplementation(async (_scope, since?: Date) =>
+      since && since > new Date(remoteIssue.updated_on) ? [] : [remoteIssue]
+    );
+    getIssueMock.mockRejectedValue(new Error("Redmine timeout"));
+
+    await executeSyncJob(JOB_ID);
+    expect(mockIssueUpsert).not.toHaveBeenCalled();
+    expect(pendingIssueIds).toEqual(new Set([remoteIssue.id]));
+
+    const watermark = advanceToNextIncrementalRun();
+    expect(watermark.getTime()).toBeGreaterThan(Date.parse(remoteIssue.updated_on));
+    getIssueMock.mockClear();
+    getIssueMock.mockResolvedValue({ issue: remoteIssue });
+    await executeSyncJob(NEXT_JOB_ID);
+
+    expect(listIssuesMock).toHaveBeenLastCalledWith("open", watermark);
+    expect(getIssueMock).toHaveBeenCalledWith(remoteIssue.id, expect.any(Array));
+    expect(mockIssueUpsert).toHaveBeenCalledTimes(1);
+    expect(pendingIssueIds.size).toBe(0);
+  });
+
+  it("retries a partial write even when the cached timestamp equals the listed timestamp", async () => {
+    listIssuesMock.mockResolvedValue([remoteIssue]);
+    getIssueMock.mockResolvedValue({ issue: remoteIssue });
+    mockIssueRelationDeleteMany.mockRejectedValueOnce(new Error("Relation write failed"));
+
+    await executeSyncJob(JOB_ID);
+
+    expect(pendingIssueIds).toEqual(new Set([remoteIssue.id]));
+    const [{ create }] = mockIssueUpsert.mock.calls[0];
+    expect(create.updatedOnRemote).toEqual(new Date(remoteIssue.updated_on));
+    expect(mockIssueRelationDeleteMany).toHaveBeenCalledTimes(1);
+    mockIssueFindMany.mockResolvedValue([create]);
+    advanceToNextIncrementalRun();
+
+    await executeSyncJob(NEXT_JOB_ID);
+
+    expect(mockIssueUpsert).toHaveBeenCalledTimes(2);
+    expect(mockIssueRelationDeleteMany).toHaveBeenCalledTimes(2);
+    expect(mockSyncJobUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "success", error: null }) })
+    );
+    expect(pendingIssueIds.size).toBe(0);
   });
 });
