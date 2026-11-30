@@ -115,6 +115,12 @@ function newestIdOf(records: Record<string, unknown>[]): bigint | undefined {
   return newest;
 }
 
+function oldestFirst(records: Record<string, unknown>[]): Record<string, unknown>[] {
+  const entries = records.map((record) => ({ record, id: BigInt(record.id as string | number) }));
+  entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return entries.map(({ record }) => record);
+}
+
 function withNewestFetched(portal: StreamlinePortal, stored: StreamlineAfterIds): StreamlineAfterIds {
   const afterIds = { ...stored };
   for (const model of LOG_MODELS) {
@@ -170,9 +176,9 @@ async function pollPortal(
   const stats = emptyStats();
   const { environment, host } = portal;
 
-  // Import each log type
+  // Write in ID order so a failed write leaves the record ahead of the stored cursor.
   if (apiResult.mbuLogs.length > 0) {
-    for (const record of apiResult.mbuLogs) {
+    for (const record of oldestFirst(apiResult.mbuLogs)) {
       const result = await upsertMbuLog(prisma, record, environment, host);
       if (result.created) stats.mbuLogs.created++;
       else stats.mbuLogs.skipped++;
@@ -181,7 +187,7 @@ async function pollPortal(
   }
 
   if (apiResult.serverSideRules.length > 0) {
-    for (const record of apiResult.serverSideRules) {
+    for (const record of oldestFirst(apiResult.serverSideRules)) {
       const result = await upsertServerSideRulesLog(prisma, record, environment, host);
       if (result.created) stats.serverSideRules.created++;
       else stats.serverSideRules.skipped++;
@@ -190,7 +196,7 @@ async function pollPortal(
   }
 
   if (apiResult.traces.length > 0) {
-    for (const record of apiResult.traces) {
+    for (const record of oldestFirst(apiResult.traces)) {
       const result = await upsertTrace(prisma, record, environment, host);
       if (result.created) stats.traces.created++;
       else stats.traces.skipped++;
