@@ -2,6 +2,7 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
 import path from "node:path";
+import { securityHeaders } from "./src/lib/security-headers";
 
 const withSerwist = withSerwistInit({
   swSrc: "app/sw.ts",
@@ -14,6 +15,7 @@ const withSerwist = withSerwistInit({
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  poweredByHeader: false,
   serverExternalPackages: ["swagger-jsdoc"],
   turbopack: {
     root: path.join(__dirname),
@@ -27,6 +29,7 @@ const nextConfig: NextConfig = {
             key: "Document-Policy",
             value: "js-profiling",
           },
+          ...securityHeaders(process.env.NEXT_PUBLIC_SENTRY_DSN),
         ],
       },
     ];
