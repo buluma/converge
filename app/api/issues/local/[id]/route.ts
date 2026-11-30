@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
@@ -34,6 +35,9 @@ export async function PATCH(
 ) {
   try {
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await params;
 
     // Guard: verify issue is local
@@ -134,6 +138,9 @@ export async function DELETE(
 ) {
   try {
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await params;
 
     // Guard: verify issue is local

@@ -1,4 +1,5 @@
-import { requireRedmineClient } from "@/src/lib/auth";
+import { hasPermission } from "@/src/lib/rbac";
+import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
 import { jsonError, parseJson } from "@/src/lib/http";
 import { isRateLimited, rateLimitHeaders } from "@/src/lib/rate-limit";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
@@ -13,9 +14,13 @@ function statusClass(status: number): string {
 export async function POST(request: Request) {
   const startedAt = Date.now();
   try {
+    const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const payload = await parseJson(request, bulkStatusUpdateSchema);
     const issueIds = Array.from(new Set(payload.issueIds));
-    const { user, client } = await requireRedmineClient();
+    const { client } = await requireRedmineClientForUser(user.id);
     trackInfo("issue.bulk_status.requested", {
       userId: user.id,
       issueCount: issueIds.length,

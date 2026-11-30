@@ -1,4 +1,5 @@
-import { requireRedmineClient } from "@/src/lib/auth";
+import { hasPermission } from "@/src/lib/rbac";
+import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
 import { jsonError, parseJson } from "@/src/lib/http";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
@@ -33,10 +34,14 @@ async function assertTimeEntryOwnership(userId: string, redmineTimeEntryId: numb
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
   try {
+    const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "time_entries:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await context.params;
     const redmineTimeEntryId = parseTimeEntryId(id);
     const body = await parseJson(request, timeEntryUpdateSchema);
-    const { user, client } = await requireRedmineClient();
+    const { client } = await requireRedmineClientForUser(user.id);
 
     const entry = await assertTimeEntryOwnership(user.id, redmineTimeEntryId);
 
@@ -86,9 +91,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
   try {
+    const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "time_entries:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await context.params;
     const redmineTimeEntryId = parseTimeEntryId(id);
-    const { user, client } = await requireRedmineClient();
+    const { client } = await requireRedmineClientForUser(user.id);
 
     const entry = await assertTimeEntryOwnership(user.id, redmineTimeEntryId);
 

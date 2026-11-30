@@ -1,4 +1,5 @@
-import { requireRedmineClient } from "@/src/lib/auth";
+import { hasPermission } from "@/src/lib/rbac";
+import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
 import { jsonError } from "@/src/lib/http";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
@@ -22,10 +23,14 @@ function parseRelationId(id: string): number {
 
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string; relationId: string }> }) {
   try {
+    const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id, relationId } = await context.params;
     const issueId = parseIssueId(id);
     const parsedRelationId = parseRelationId(relationId);
-    const { user, client } = await requireRedmineClient();
+    const { client } = await requireRedmineClientForUser(user.id);
 
     const issue = await prisma.issue.findFirst({
       where: { userId: user.id, redmineIssueId: issueId },

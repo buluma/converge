@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId, requireRedmineClientForUser } from "@/src/lib/auth";
 import { applyTimeEntries, getAutoCreateOptionsFromEnv } from "@/src/lib/correlation";
@@ -29,6 +30,10 @@ export async function POST(request: Request) {
     const parsed = applySchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid request", details: parsed.error.flatten() }, { status: 400 });
+    }
+
+    if (!parsed.data.dryRun && !(await hasPermission(userId, "time_entries:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
     // Needed to push an hours correction to an already-pushed WakaTime entry

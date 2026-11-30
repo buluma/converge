@@ -1,4 +1,5 @@
-import { requireRedmineClient } from "@/src/lib/auth";
+import { hasPermission } from "@/src/lib/rbac";
+import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
 import { jsonError, parseJson } from "@/src/lib/http";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
@@ -36,10 +37,14 @@ function statusClass(status: number): string {
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
   try {
+    const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await context.params;
     const issueId = parseIssueId(id);
     const body = await parseJson(request, editIssueSchema);
-    const { user, client } = await requireRedmineClient();
+    const { client } = await requireRedmineClientForUser(user.id);
 
     // Verify issue belongs to user
     const issue = await prisma.issue.findFirst({

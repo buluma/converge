@@ -1,4 +1,5 @@
-import { requireCurrentUser, requireRedmineClient } from "@/src/lib/auth";
+import { hasPermission } from "@/src/lib/rbac";
+import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
 import { jsonError, parseJson } from "@/src/lib/http";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
@@ -22,15 +23,18 @@ function parseIssueId(id: string): number {
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
   try {
+    const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await context.params;
     const issueId = parseIssueId(id);
     const body = await parseJson(request, assignSchema);
     if (hasOfflineActionScopeHeaders(request)) {
-      const currentUser = await requireCurrentUser();
-      const queuedScopeError = await offlineActionScopeErrorForUser(request, currentUser.id);
+      const queuedScopeError = await offlineActionScopeErrorForUser(request, user.id);
       if (queuedScopeError) return queuedScopeError;
     }
-    const { user, cred, client } = await requireRedmineClient();
+    const { cred, client } = await requireRedmineClientForUser(user.id);
     const scopeError = offlineActionScopeError(request, user.id, cred.baseUrl);
     if (scopeError) return scopeError;
 

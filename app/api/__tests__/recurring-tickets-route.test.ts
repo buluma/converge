@@ -9,7 +9,7 @@ const mockAcquireLeaderLock = vi.fn();
 const mockRequireRedmineClientForUser = vi.fn();
 
 vi.mock("@/src/lib/db", () => ({
-  prisma: { user: { findFirst: mockUserFindFirst } },
+  prisma: { user: { findFirst: mockUserFindFirst, findUnique: vi.fn().mockResolvedValue({ role: "USER" }) } },
 }));
 
 vi.mock("@/src/lib/recurring-tickets", () => ({

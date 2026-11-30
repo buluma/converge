@@ -1,4 +1,5 @@
-import { requireRedmineClient } from "@/src/lib/auth";
+import { hasPermission } from "@/src/lib/rbac";
+import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
 import { jsonError } from "@/src/lib/http";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
 import { syncSingleIssue } from "@/src/lib/sync";
@@ -19,9 +20,13 @@ function statusClass(status: number): string {
 export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
   try {
+    const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await context.params;
     const issueId = parseIssueId(id);
-    const { user, client } = await requireRedmineClient();
+    const { client } = await requireRedmineClientForUser(user.id);
 
     await syncSingleIssue(user.id, client, issueId, {
       pruneAttachments: true,

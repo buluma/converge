@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
 import { correlateWakaTime, applyTimeEntries, getAutoCreateOptionsFromEnv } from "@/src/lib/correlation";
@@ -49,6 +50,10 @@ export async function POST(request: NextRequest) {
 
     if (!start || !end) {
       return NextResponse.json({ error: "start and end required" }, { status: 400 });
+    }
+
+    if (!dryRun && !(await hasPermission(user.id, "time_entries:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
     // Needed to push an hours correction to an already-pushed WakaTime entry

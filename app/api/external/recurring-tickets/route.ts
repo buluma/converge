@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
@@ -75,6 +76,10 @@ export async function POST(request: NextRequest) {
   try {
     const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
     if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
+
 
     const ownerId = randomUUID();
     const isLeader = await acquireLeaderLock(LOCK_NAME, ownerId, env.recurringTicketsLockTtlMs);

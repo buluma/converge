@@ -29,6 +29,7 @@ vi.mock("@/src/lib/auth", () => ({
 
 vi.mock("@/src/lib/db", () => ({
   prisma: {
+    user: { findUnique: vi.fn().mockResolvedValue({ role: "USER" }) },
     issue: {
       findFirst: mockIssueFindFirst,
       findUnique: mockIssueFindUnique,

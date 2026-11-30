@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { NextResponse } from "next/server";
 import { requireCurrentUser, requireRedmineClient } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
@@ -34,6 +35,9 @@ const createLocalIssueSchema = z.object({
 export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
 
     const body = await request.json();
     const parsed = createLocalIssueSchema.safeParse(body);

@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
 import { runSyncJob } from "@/src/lib/sync";
@@ -68,6 +69,10 @@ export async function POST(request: NextRequest) {
     const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
     if (!user) {
       return NextResponse.json({ error: "No users found — cannot trigger sync" }, { status: 503 });
+    }
+
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
     trackInfo("external.sync.triggered", { userId: user.id });

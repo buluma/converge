@@ -9,7 +9,7 @@ const mockIssueCreate = vi.fn();
 
 vi.mock("@/src/lib/db", () => ({
   prisma: {
-    user: { findFirst: mockUserFindFirst },
+    user: { findFirst: mockUserFindFirst, findUnique: vi.fn().mockResolvedValue({ role: "USER" }) },
     issue: { aggregate: mockIssueAggregate, create: mockIssueCreate },
   },
 }));

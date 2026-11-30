@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { requireCurrentUser } from "@/src/lib/auth";
 import { jsonError } from "@/src/lib/http";
 import { isRateLimited, rateLimitHeaders } from "@/src/lib/rate-limit";
@@ -12,6 +13,9 @@ export async function POST() {
   const startedAt = Date.now();
   try {
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     trackInfo("sync.manual_pull.requested", { userId: user.id });
     const limiter = isRateLimited({
       key: `${user.id}:manual-pull`,

@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
@@ -15,6 +16,9 @@ export async function POST(
 ) {
   try {
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "time_entries:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await params;
 
     const existing = await prisma.issue.findUnique({

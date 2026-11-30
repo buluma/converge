@@ -31,7 +31,7 @@ vi.mock("@/src/lib/db", () => ({
       findMany: mockSsrFindMany,
       findFirst: mockSsrFindFirst,
     },
-    user: { findFirst: mockUserFindFirst },
+    user: { findFirst: mockUserFindFirst, findUnique: vi.fn().mockResolvedValue({ role: "USER" }) },
     syncJob: { findFirst: mockSyncJobFindFirst, findUnique: mockSyncJobFindUnique },
     syncState: { findUnique: mockSyncStateFindUnique },
   },

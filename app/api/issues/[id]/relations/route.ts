@@ -1,4 +1,5 @@
-import { requireRedmineClient } from "@/src/lib/auth";
+import { hasPermission } from "@/src/lib/rbac";
+import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
 import { jsonError, parseJson } from "@/src/lib/http";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
@@ -17,6 +18,10 @@ function parseIssueId(id: string): number {
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
   try {
+    const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await context.params;
     const issueId = parseIssueId(id);
     const body = await parseJson(request, relationCreateSchema);
@@ -24,7 +29,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return jsonError("Cannot relate an issue to itself", 400);
     }
 
-    const { user, client } = await requireRedmineClient();
+    const { client } = await requireRedmineClientForUser(user.id);
     const issue = await prisma.issue.findFirst({
       where: { userId: user.id, redmineIssueId: issueId },
       select: { id: true },

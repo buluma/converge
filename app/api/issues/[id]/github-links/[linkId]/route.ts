@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { requireCurrentUser } from "@/src/lib/auth";
 import { recomputeIssueActivityIndex, recordIssueActivityEvent } from "@/src/lib/activity-index";
 import { prisma } from "@/src/lib/db";
@@ -26,6 +27,9 @@ export async function DELETE(
     const { id, linkId } = await context.params;
     const redmineIssueId = parseIssueId(id);
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     trackInfo("issue.github_link.delete.requested", {
       userId: user.id,
       redmineIssueId,

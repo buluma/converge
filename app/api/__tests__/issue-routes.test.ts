@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 const mockRequireCurrentUser = vi.fn();
 const mockRequireRedmineClient = vi.fn();
 const mockPrisma = {
+  user: { findUnique: vi.fn().mockResolvedValue({ role: "USER" }) },
   issue: { findFirst: vi.fn() },
   favorite: { findUnique: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
   statusCatalog: { findMany: vi.fn().mockResolvedValue([]) },
@@ -18,6 +19,7 @@ const mockTelemetry = {
 vi.mock("@/src/lib/auth", () => ({
   requireCurrentUser: mockRequireCurrentUser,
   requireRedmineClient: mockRequireRedmineClient,
+  requireRedmineClientForUser: mockRequireRedmineClient,
 }));
 
 vi.mock("@/src/lib/db", () => ({
@@ -173,6 +175,7 @@ describe("issue favorite route", () => {
 describe("issue assign route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireCurrentUser.mockResolvedValue({ id: "user_1" });
   });
 
   describe("POST /api/issues/[id]/assign", () => {

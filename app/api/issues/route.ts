@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { Prisma } from "@/src/generated/prisma/client";
 import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
@@ -220,6 +221,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { client } = await requireRedmineClientForUser(user.id);
     const body = await request.json();
 

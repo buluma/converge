@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
 import type { Prisma, Issue } from "@/src/generated/prisma/client";
@@ -212,6 +213,10 @@ export async function POST(request: NextRequest) {
     // scope by.
     const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
     if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
+
 
     const maxNumber = await prisma.issue.aggregate({
       where: { userId: user.id, source: "local" },

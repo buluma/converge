@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
 import { Prisma } from "@/src/generated/prisma/client";
@@ -213,6 +214,10 @@ export async function PATCH(
 
     if (!issue) {
       return NextResponse.json({ error: "Ticket not found" }, { status: 404 });
+    }
+
+    if (!(await hasPermission(issue.userId, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
     // Local ticket — update directly in DB

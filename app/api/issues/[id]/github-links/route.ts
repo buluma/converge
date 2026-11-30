@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { requireCurrentUser } from "@/src/lib/auth";
 import { recomputeIssueActivityIndex, recordIssueActivityEvent } from "@/src/lib/activity-index";
 import { prisma } from "@/src/lib/db";
@@ -78,6 +79,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const { id } = await context.params;
     const redmineIssueId = parseIssueId(id);
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const payload = await parseJson(request, githubLinkCreateSchema);
     trackInfo("issue.github_link.create.requested", {
       userId: user.id,

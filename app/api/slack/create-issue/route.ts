@@ -1,3 +1,4 @@
+import { hasPermission } from "@/src/lib/rbac";
 import { getLLMProviderManager } from '@/src/lib/llm-provider';
 import { requireCurrentUser, requireRedmineClientForUser } from '@/src/lib/auth';
 import { jsonError } from '@/src/lib/http';
@@ -208,6 +209,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser();
+    if (!(await hasPermission(user.id, "issues:write"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     const body = await request.json();
     
     const { messageText, projectName, priorityName, assigneeName, dueDate } = body;
