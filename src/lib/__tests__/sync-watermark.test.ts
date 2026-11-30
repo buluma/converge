@@ -78,7 +78,8 @@ vi.mock("@/src/lib/activity-index", () => ({
 
 const listIssuesMock = vi.fn().mockResolvedValue([]); // no issues — isolates the watermark timing
 const getIssueMock = vi.fn();
-vi.mock("@/src/lib/redmine", () => ({
+vi.mock(import("@/src/lib/redmine"), async (importOriginal) => ({
+  ...await importOriginal(),
   RedmineClient: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
     this.normalizedBaseUrl = "https://redmine.example.com";
     this.baseUrl = "https://redmine.example.com";
@@ -91,6 +92,7 @@ vi.mock("@/src/lib/redmine", () => ({
   }),
 }));
 
+import { RedmineError } from "@/src/lib/redmine";
 import { executeSyncJob, isUnchangedSinceLastSync } from "@/src/lib/sync";
 
 const USER_ID = "user-1";
@@ -317,6 +319,35 @@ describe("executeSyncJob isolates a single issue's failure", () => {
     });
     return watermark;
   }
+
+  it.each([
+    { status: 404, expectedError: null },
+    { status: 403, expectedError: null },
+    { status: 500, expectedError: "1 issue(s) failed to sync this run: 42" },
+  ])("handles a stored retry when issue detail returns HTTP $status", async ({ status, expectedError }) => {
+    pendingIssueIds.add(remoteIssue.id);
+    listIssuesMock.mockResolvedValue([]);
+    getIssueMock.mockRejectedValue(new RedmineError(status, ""));
+
+    await executeSyncJob(JOB_ID);
+
+    expect(getIssueMock).toHaveBeenCalledExactlyOnceWith(remoteIssue.id, expect.any(Array));
+    expect(pendingIssueIds.has(remoteIssue.id)).toBe(expectedError !== null);
+    expect(mockSyncJobUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "success", error: expectedError }) })
+    );
+    expect(mockSyncStateUpsert).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({ lastSyncStatus: "success", lastError: expectedError }),
+      })
+    );
+
+    advanceToNextIncrementalRun();
+    getIssueMock.mockClear();
+    await executeSyncJob(NEXT_JOB_ID);
+
+    expect(getIssueMock).toHaveBeenCalledTimes(expectedError === null ? 0 : 1);
+  });
 
   it("retries a detail failure after the issue falls outside the updated_on window", async () => {
     listIssuesMock.mockImplementation(async (_scope, since?: Date) =>

@@ -8,7 +8,7 @@ import { prisma } from "@/src/lib/db";
 import { env } from "@/src/lib/env";
 import { acquireLeaderLock, releaseLeaderLock } from "@/src/lib/leader-lock";
 import { logEvent } from "@/src/lib/log";
-import { RedmineClient } from "@/src/lib/redmine";
+import { isRedmineError, RedmineClient } from "@/src/lib/redmine";
 import { syncEnumerationCatalog, syncStatusCatalog } from "@/src/lib/sync/catalog";
 import { asDate, asNumber, asObject, isUnchangedSinceLastSync } from "@/src/lib/sync/parsers";
 import { syncSingleIssue } from "@/src/lib/sync/single-issue";
@@ -386,6 +386,10 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
           sendWebhooks: true,
         });
       } catch (error) {
+        if (isRetry && isRedmineError(error) && (error.status === 404 || error.status === 403)) {
+          await prisma.incrementalSyncFailure.deleteMany({ where: failureKey });
+          return;
+        }
         failedRemoteIssueIds.push(remoteId);
         logEvent("sync.job.issue_failed", { userId: job.userId, jobId, remoteIssueId: remoteId, error }, "warn");
         // A retry already has a durable entry. Save new failures before advancing the watermark.
@@ -490,6 +494,7 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
           checkedCount = missingIds.length;
         }
       } catch (error) {
+        // Non-fatal: the main scoped sync above already succeeded.
         logEvent("sync.job.recheck_failed", { userId: job.userId, jobId, error }, "warn");
       }
 
