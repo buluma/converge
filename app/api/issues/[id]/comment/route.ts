@@ -1,14 +1,8 @@
-import { isUnsentReplayError, replayNetworkCode } from "@/src/lib/offline-replay-errors";
-import { completeReplayKey, releaseReplayKeyIfUnapplied, replayKeyScope, reserveReplayKey, type ReplayKeyScope } from "@/src/lib/offline-replay-keys";
-import { OFFLINE_REPLAY_UNSENT_HEADER } from "@/src/lib/offline-scope-headers";
-import { requireCurrentUser, requireRedmineClient } from "@/src/lib/auth";
-import { jsonError, parseJson } from "@/src/lib/http";
-import { isRateLimited, rateLimitHeaders } from "@/src/lib/rate-limit";
-import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
+import { parseJson } from "@/src/lib/http";
+import { runReplayableWrite } from "@/src/lib/replayable-write";
 import { commentSchema } from "@/src/lib/schemas";
 import { syncSingleIssue } from "@/src/lib/sync";
-import { trackFailure, trackInfo, trackSuccess } from "@/src/lib/telemetry";
-import { hasOfflineActionScopeHeaders, offlineActionScopeError, offlineActionScopeErrorForUser } from "@/src/lib/redmine-scope";
+import { trackFailure } from "@/src/lib/telemetry";
 
 function parseIssueId(id: string): number {
   const n = Number(id);
@@ -18,123 +12,25 @@ function parseIssueId(id: string): number {
   return n;
 }
 
-// The Redmine write already succeeded, so a failure to record it must not fail the request.
-async function recordReplayResult(replay: ReplayKeyScope, result: Record<string, unknown>, issueId: number) {
-  await completeReplayKey(replay, result).catch((error) => {
-    trackFailure({ event: "issue.comment.post.replay_key_record.failed", error, data: { issueId } });
-  });
-}
-
-function statusClass(status: number): string {
-  return `${Math.floor(status / 100)}xx`;
-}
-
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const startedAt = Date.now();
-  let writing = false;
-  let replay: ReplayKeyScope | undefined;
-  try {
-    const { id } = await context.params;
-    const issueId = parseIssueId(id);
-    const body = await parseJson(request, commentSchema);
-    if (hasOfflineActionScopeHeaders(request)) {
-      const currentUser = await requireCurrentUser();
-      const queuedScopeError = await offlineActionScopeErrorForUser(request, currentUser.id);
-      if (queuedScopeError) return queuedScopeError;
-    }
-    const { user, cred, client } = await requireRedmineClient();
-    const scopeError = offlineActionScopeError(request, user.id, cred.baseUrl);
-    if (scopeError) return scopeError;
-    replay = replayKeyScope(request, { userId: user.id, redmineBaseUrl: cred.baseUrl, redmineIssueId: issueId, action: "comment" });
-    trackInfo("issue.comment.post.requested", {
-      userId: user.id,
-      issueId,
-    });
-    const limiter = isRateLimited({
-      key: `${user.id}:issue-comment`,
-      max: 20,
-      windowMs: 60_000,
-    });
-    if (limiter.limited) {
-      trackFailure({
-        event: "issue.comment.post.rate_limited",
-        error: "issue comment rate-limited",
-        level: "warn",
-        data: { userId: user.id, issueId },
-        metricName: "issue_comment_post_rate_limited",
-        metricTags: { reason: "rate_limited" },
-        durationMetricName: "issue_comment_post_duration",
-        durationMs: Date.now() - startedAt,
+  return runReplayableWrite(request, context.params, {
+    action: "comment",
+    event: "issue.comment.post",
+    metric: "issue_comment_post",
+    limiterKey: "issue-comment",
+    rateLimitedError: "issue comment rate-limited",
+    failureMessage: "Unable to post comment",
+    unconfirmedMessage: "An earlier attempt to post this comment has not been confirmed. Check the issue in Redmine before retrying.",
+    parse: async (req, id) => ({ issueId: parseIssueId(id), body: await parseJson(req, commentSchema) }),
+    write: ({ client, issueId, idempotencyKey }, body) => client.addComment(issueId, body.comment, idempotencyKey),
+    storedResult: () => ({}),
+    replayedBody: () => ({ ok: true, issue: null }),
+    respond: async ({ user, client, issueId }, body) => {
+      const issue = await syncSingleIssue(user.id, client, issueId).catch((error) => {
+        trackFailure({ event: "issue.comment.refresh.failed", error, data: { issueId } });
+        return null;
       });
-      return jsonError(
-        "Rate limit exceeded. Try again shortly.",
-        429,
-        // Rejected before any write, so a queued replay may resend it.
-        { ...rateLimitHeaders(limiter), [OFFLINE_REPLAY_UNSENT_HEADER]: "true" },
-      );
-    }
-
-    const idempotencyKey = request.headers.get("Idempotency-Key") ?? undefined;
-    if (replay) {
-      const reservation = await reserveReplayKey(replay, request);
-      if (reservation.kind === "succeeded") {
-        trackInfo("issue.comment.post.replayed", { userId: user.id, issueId });
-        return Response.json({ ok: true, issue: null });
-      }
-      if (reservation.kind === "unconfirmed") {
-        trackFailure({
-          event: "issue.comment.post.unconfirmed",
-          error: "earlier attempt not confirmed",
-          level: "warn",
-          data: { userId: user.id, issueId },
-          metricName: "issue_comment_post_unconfirmed",
-          metricTags: { reason: "unconfirmed" },
-          durationMetricName: "issue_comment_post_duration",
-          durationMs: Date.now() - startedAt,
-        });
-        return jsonError("An earlier attempt to post this comment has not been confirmed. Check the issue in Redmine before retrying.", 409);
-      }
-    }
-    writing = true;
-    await client.addComment(issueId, body.comment, idempotencyKey);
-    if (replay) await recordReplayResult(replay, {}, issueId);
-    const issue = await syncSingleIssue(user.id, client, issueId).catch((error) => {
-      trackFailure({ event: "issue.comment.refresh.failed", error, data: { issueId } });
-      return null;
-    });
-    trackSuccess({
-      event: "issue.comment.post.succeeded",
-      data: {
-        userId: user.id,
-        issueId,
-        commentLength: body.comment.length,
-      },
-      metricName: "issue_comment_post_succeeded",
-      durationMetricName: "issue_comment_post_duration",
-      durationMs: Date.now() - startedAt,
-    });
-
-    return Response.json({ ok: true, issue });
-  } catch (error) {
-    const message = redmineMessageFromError(error, "Unable to post comment");
-    const unsent = writing && isUnsentReplayError(error);
-    if (replay && writing) {
-      await releaseReplayKeyIfUnapplied(replay, error).catch((releaseError) => {
-        trackFailure({ event: "issue.comment.post.replay_key_release.failed", error: releaseError, data: { issueId: replay?.redmineIssueId } });
-      });
-    }
-    const gatewayStatus = replayNetworkCode(error) === "ETIMEDOUT"
-      || (error instanceof Error && error.name === "AbortError") ? 504 : 502;
-    const status = message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? (writing ? gatewayStatus : 400));
-    trackFailure({
-      event: "issue.comment.post.failed",
-      error,
-      data: { status },
-      metricName: "issue_comment_post_failed",
-      metricTags: { status_class: statusClass(status) },
-      durationMetricName: "issue_comment_post_duration",
-      durationMs: Date.now() - startedAt,
-    });
-    return jsonError(message, status, unsent ? { [OFFLINE_REPLAY_UNSENT_HEADER]: "true" } : undefined);
-  }
+      return { responseBody: { ok: true, issue }, successData: { commentLength: body.comment.length } };
+    },
+  });
 }
