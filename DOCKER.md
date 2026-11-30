@@ -5,7 +5,10 @@ This project supports local production-style runs with Docker and Docker Compose
 ## Prerequisites
 
 - Docker Desktop (or Docker Engine + Compose plugin)
-- `.env` file present in repo root (`cp .env.example .env`)
+- A `.env` file in the repo root (`cp .env.example .env`) with a 32-byte base64
+  `APP_ENCRYPTION_KEY` and a random `SESSION_SECRET`. Leave `REDMINE_BASE_URL`
+  and `REDMINE_API_KEY` unset until you have valid credentials so the health
+  endpoint skips the optional Redmine probe.
 
 ## Quick Start
 
@@ -34,6 +37,38 @@ make down
 ## Database
 
 Docker images run on PostgreSQL only. SQLite needs the native `better-sqlite3` addon behind the Prisma 7 adapter, and the images run on Bun, which cannot load it, so the `Dockerfile` refuses to build with the SQLite schema. SQLite still works for local development outside Docker.
+
+### PostgreSQL schema and upgrades
+
+On a new volume, `make up` waits for PostgreSQL, then the dashboard runs
+`prisma migrate deploy` before starting the server. The baseline creates the
+tables expected by the original migrations, which then run in order. Check
+startup with `curl -f http://localhost:3000/api/health`.
+
+When the original first migration is already recorded as applied, the
+baseline skips creating tables. Prisma retains the existing migration
+records and applies pending migrations. This also covers installations
+previously provisioned with `prisma db push` and baselined using
+`prisma migrate resolve`.
+
+#### Existing volumes without usable migration history
+
+If a volume is still empty except for the failed first migration from an
+earlier startup attempt, mark that failed attempt rolled back and retry:
+
+```bash
+docker compose run --rm dashboard bunx prisma migrate resolve \
+  --rolled-back 20260414000000_add_local_issue_support
+make up
+```
+
+For a populated database with no migration history, back it up and identify
+the release that provisioned it. Use that release's schema to verify the
+database with `prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code`.
+From that release, use `prisma migrate resolve --applied <migration-name>`
+for each migration whose changes, including data changes, are already
+present. Then upgrade normally. Startup requires a successful migration
+deployment before serving requests.
 
 ## Migrating from SQLite to PostgreSQL
 
