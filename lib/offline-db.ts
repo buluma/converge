@@ -33,8 +33,19 @@ export interface SyncQueueItem {
   payload: Record<string, unknown>;
   createdAt: string;
   retries: number;
+  idempotencyKey?: string;
+  claim?: { owner: string; at: number };
+  needsAttention?: boolean;
   accountId?: string;
   redmineBaseUrl?: string;
+}
+
+export type ClaimedSyncQueueItem = SyncQueueItem & SyncQueueScope;
+
+export interface SyncAttentionAction {
+  id: number;
+  accountId: string;
+  claimOwner: string;
 }
 
 export interface SyncQueueScope {
@@ -47,6 +58,19 @@ export interface SyncQueueScope {
 const DB_NAME = "converge-offline";
 const DB_VERSION = 2;
 const MAX_CACHED_ISSUES = 500;
+const CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
+
+function isAppendOnly(type: SyncQueueItem["type"]): boolean {
+  return type === "comment" || type === "log_time";
+}
+
+function hasStaleClaim(item: SyncQueueItem): boolean {
+  return !!item.claim && Date.now() - item.claim.at >= CLAIM_TIMEOUT_MS;
+}
+
+export function requiresSyncAttention(item: SyncQueueItem): boolean {
+  return !!item.needsAttention || (isAppendOnly(item.type) && hasStaleClaim(item));
+}
 
 // ─── Database ────────────────────────────────────────────────────────────
 
@@ -150,6 +174,7 @@ export async function enqueueSync(
     payload,
     createdAt: new Date().toISOString(),
     retries: 0,
+    idempotencyKey: isAppendOnly(type) ? crypto.randomUUID() : undefined,
     accountId: scope.accountId,
     redmineBaseUrl: scope.redmineBaseUrl,
   });
@@ -173,22 +198,74 @@ export async function getPendingSyncItems(): Promise<SyncQueueItem[]> {
   return db.getAll("syncQueue");
 }
 
-export async function clearSyncItems(ids: number[]): Promise<void> {
+// The claim must commit before its owner can send the request.
+export async function claimSyncItem(
+  id: number,
+  owner: string,
+  retry?: SyncAttentionAction,
+): Promise<ClaimedSyncQueueItem | undefined> {
   const db = await getDB();
   const tx = db.transaction("syncQueue", "readwrite");
-  for (const id of ids) {
+  const item = await tx.store.get(id) as SyncQueueItem | undefined;
+
+  let claimed: ClaimedSyncQueueItem | undefined;
+  if (item && (!item.accountId || !item.redmineBaseUrl)) {
+    console.warn(`[SyncQueue] Ignoring unscoped legacy item ${id}`);
     await tx.store.delete(id);
+  } else if (item?.accountId && item.redmineBaseUrl) {
+    // Only idempotent actions can automatically take over a stale claim.
+    const canClaim = retry === undefined
+      ? !requiresSyncAttention(item) && (!item.claim || hasStaleClaim(item))
+      : matchesAttentionAction(item, retry);
+    if (canClaim) {
+      if (isAppendOnly(item.type)) item.idempotencyKey ??= crypto.randomUUID();
+      item.claim = { owner, at: Date.now() };
+      delete item.needsAttention;
+      await tx.store.put(item);
+      claimed = { ...item, accountId: item.accountId, redmineBaseUrl: item.redmineBaseUrl };
+    }
+  }
+
+  await tx.done;
+  return claimed;
+}
+
+export async function finishSyncItem(
+  id: number,
+  owner: string,
+  outcome: "remove" | "release" | "retry" | "attention",
+): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction("syncQueue", "readwrite");
+  const item = await tx.store.get(id) as SyncQueueItem | undefined;
+  if (item?.claim?.owner === owner) {
+    if (outcome === "remove") {
+      await tx.store.delete(id);
+    } else {
+      if (outcome === "attention") {
+        item.needsAttention = true;
+      } else {
+        delete item.claim;
+        if (outcome === "retry") item.retries = (item.retries ?? 0) + 1;
+      }
+      await tx.store.put(item);
+    }
   }
   await tx.done;
 }
 
-export async function incrementSyncRetries(id: number): Promise<void> {
+function matchesAttentionAction(item: SyncQueueItem, action: SyncAttentionAction): boolean {
+  return item.accountId === action.accountId
+    && item.claim?.owner === action.claimOwner
+    && requiresSyncAttention(item);
+}
+
+export async function discardSyncItem(action: SyncAttentionAction): Promise<void> {
   const db = await getDB();
   const tx = db.transaction("syncQueue", "readwrite");
-  const item = await tx.store.get(id);
-  if (item) {
-    item.retries = (item.retries ?? 0) + 1;
-    await tx.store.put(item);
+  const item = await tx.store.get(action.id) as SyncQueueItem | undefined;
+  if (item && matchesAttentionAction(item, action)) {
+    await tx.store.delete(action.id);
   }
   await tx.done;
 }

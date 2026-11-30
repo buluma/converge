@@ -142,7 +142,7 @@ describe("API mutation routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(client.addComment).toHaveBeenCalledWith(123, "Looks good");
+    expect(client.addComment).toHaveBeenCalledWith(123, "Looks good", undefined);
     expect(mockSyncSingleIssue).toHaveBeenCalled();
   });
 
@@ -199,6 +199,98 @@ describe("API mutation routes", () => {
     expect(response.status).toBe(200);
     expect(client.addTimeEntry).toHaveBeenCalled();
     expect(mockSyncSingleIssue).toHaveBeenCalledWith("u1", client, 123);
+  });
+
+  it.each([
+    ["comment", { comment: "Queued comment" }],
+    ["timelog", { hours: 1, activityId: 9 }],
+  ] as const)("acknowledges an accepted %s when the refresh fails", async (action, payload) => {
+    const addComment = vi.fn().mockResolvedValue(undefined);
+    const addTimeEntry = vi.fn().mockResolvedValue({ time_entry: { id: 999 } });
+    mockRequireRedmineClient.mockResolvedValue({
+      user: { id: "u1" },
+      cred: { baseUrl: "https://redmine.example.com" },
+      client: { addComment, addTimeEntry },
+    });
+    mockSyncSingleIssue.mockRejectedValueOnce(new Error("Refresh failed"));
+    const { POST } = action === "comment"
+      ? await import("@/app/api/issues/[id]/comment/route")
+      : await import("@/app/api/issues/[id]/timelog/route");
+
+    const response = await POST(new Request("http://localhost", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "stable-key" },
+      body: JSON.stringify(payload),
+    }), { params: Promise.resolve({ id: "123" }) });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(action === "comment"
+      ? { ok: true, issue: null }
+      : { ok: true, timeEntryId: 999 });
+    if (action === "comment") {
+      expect(addComment).toHaveBeenCalledExactlyOnceWith(123, "Queued comment", "stable-key");
+    } else {
+      expect(addTimeEntry).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ issueId: 123 }), "stable-key");
+    }
+  });
+
+  it.each([
+    ["ECONNREFUSED", 502, "true"],
+    ["ENOTFOUND", 502, "true"],
+    ["ETIMEDOUT", 504, null],
+    ["429", 429, null],
+    ["500", 500, null],
+  ] as const)("tries an append only once and classifies Redmine failure %s", async (code, status, unsent) => {
+    const { RedmineClient } = await import("@/src/lib/redmine");
+    const client = new RedmineClient("https://redmine.example.com", "test-key");
+    mockRequireRedmineClient.mockResolvedValue({
+      user: { id: "u1" },
+      cred: { baseUrl: client.baseUrl },
+      client,
+    });
+    const fetchMock = vi.fn(async () => {
+      if (/^\d+$/.test(code)) return new Response(null, { status: Number(code) });
+      throw new TypeError("fetch failed", { cause: { code } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { POST } = await import("@/app/api/issues/[id]/comment/route");
+      const response = await POST(new Request("http://localhost", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": "stable-key" },
+        body: JSON.stringify({ comment: "Queued comment" }),
+      }), { params: Promise.resolve({ id: "123" }) });
+
+      expect(response.status).toBe(status);
+      expect(response.headers.get("x-converge-offline-replay-unsent")).toBe(unsent);
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith("https://redmine.example.com/issues/123.json",
+        expect.objectContaining({ headers: expect.objectContaining({ "Idempotency-Key": "stable-key" }) }));
+      expect(mockSyncSingleIssue).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ["different-account", "https://redmine.example.com"],
+    ["u1", "https://different.example.com"],
+  ])("rejects a queued comment for scope %s at %s", async (accountId, redmineBaseUrl) => {
+    mockRequireCurrentUser.mockResolvedValue({ id: "u1" });
+    mockCredentialFindUnique.mockResolvedValue({ baseUrl: "https://redmine.example.com", isActive: true });
+    const { POST } = await import("@/app/api/issues/[id]/comment/route");
+    const response = await POST(new Request("http://localhost", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-converge-offline-account-id": accountId,
+        "x-converge-offline-redmine-base-url": redmineBaseUrl,
+      },
+      body: JSON.stringify({ comment: "Queued comment" }),
+    }), { params: Promise.resolve({ id: "123" }) });
+
+    expect(response.status).toBe(409);
+    expect(response.headers.get("x-converge-offline-scope-mismatch")).toBe("true");
+    expect(mockRequireRedmineClient).not.toHaveBeenCalled();
   });
 
   it("rate limits manual pull after three requests per minute", async () => {

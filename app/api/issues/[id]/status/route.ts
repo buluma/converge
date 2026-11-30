@@ -89,7 +89,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       }
     }
 
-    const issue = await syncSingleIssue(user.id, client, issueId);
+    const issue = await syncSingleIssue(user.id, client, issueId).catch((error) => {
+      trackFailure({ event: "issue.status.refresh.failed", error, data: { issueId } });
+      return null;
+    });
     trackSuccess({
       event: "issue.status.update.succeeded",
       data: {
