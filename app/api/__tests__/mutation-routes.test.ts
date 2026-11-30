@@ -321,7 +321,7 @@ describe("API mutation routes", () => {
       }), { params: Promise.resolve({ id: issue }) });
     }
 
-    function useClient(failures: unknown[] = []) {
+    function useClient(failures: unknown[] = [], credBaseUrl = baseUrl) {
       const write = vi.fn(async () => {
         const failure = failures.shift();
         if (failure) throw failure;
@@ -329,7 +329,7 @@ describe("API mutation routes", () => {
       });
       mockRequireRedmineClient.mockResolvedValue({
         user: { id: "u1" },
-        cred: { baseUrl },
+        cred: { baseUrl: credBaseUrl },
         client: { addComment: write, addTimeEntry: write },
       });
       return write;
@@ -403,6 +403,25 @@ describe("API mutation routes", () => {
       expect(replayRows.size).toBe(20);
       expect(write).toHaveBeenCalledTimes(20);
     });
+
+    it.each(["comment", "timelog"] as const)(
+      "finds the stored %s after the account is reconnected with a differently written server URL",
+      async (action) => {
+        const first = useClient();
+        expect((await post(action)).status).toBe(200);
+
+        // The scope check already treats these as the same server, so the replay key must too.
+        const reconnected = useClient([], "https://Redmine.Example.com/");
+        const repeat = await post(action);
+
+        expect(repeat.status).toBe(200);
+        expect(await repeat.json()).toEqual(action === "comment"
+          ? { ok: true, issue: null }
+          : { ok: true, timeEntryId: 999 });
+        expect(first).toHaveBeenCalledTimes(1);
+        expect(reconnected).not.toHaveBeenCalled();
+      },
+    );
 
     it("rejects an oversized key before writing", async () => {
       const write = useClient();

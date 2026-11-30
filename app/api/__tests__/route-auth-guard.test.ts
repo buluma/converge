@@ -14,7 +14,8 @@ import { describe, expect, it } from "vitest";
 const API_DIR = path.resolve(__dirname, "..");
 
 // Substrings that indicate the route consults an auth mechanism. Keep in sync
-// with src/lib/auth.ts, src/lib/rbac.ts, src/lib/external-auth.ts.
+// with src/lib/auth.ts, src/lib/rbac.ts, src/lib/external-auth.ts, and the
+// wrappers that always call one of them (src/lib/replayable-write.ts).
 const AUTH_MARKERS = [
   "requireCurrentUser",
   "getAuthenticatedUserId",
@@ -26,6 +27,7 @@ const AUTH_MARKERS = [
   "requireRedmineClientForUser",
   "requireExternalApiKey",
   "validateExternalApiKey",
+  "runReplayableWrite",
 ];
 
 // Routes that are public by design. Path is relative to app/api/.
