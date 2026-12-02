@@ -1,0 +1,89 @@
+name: Dependabot auto-merge
+
+# Squash-merges a Dependabot PR once CI has passed on it, but only when every
+# update in it is a patch or minor bump of a development dependency.
+# Production dependencies, major bumps and Actions/Docker updates stay open
+# for a human, since they can change what ships.
+#
+# This runs on workflow_run rather than pull_request_target because master has
+# no branch protection: `gh pr merge --auto` would merge immediately instead of
+# waiting for CI. workflow_run fires only after CI finishes, and runs from
+# master with no checkout, so no PR code is executed here.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      # contents + pull-requests to merge; actions to dispatch the
+      # post-merge workflows (see the last step).
+      actions: write
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - name: Find the PR and check the update policy
+        id: check
+        run: |
+          set -euo pipefail
+
+          pr=$(gh pr list --state open --head "$HEAD_BRANCH" --json number,author,headRefOid \
+            --jq ".[] | select(.author.login == \"app/dependabot\" and .headRefOid == \"$HEAD_SHA\") | .number")
+          if [ -z "$pr" ]; then
+            echo "No open Dependabot PR at $HEAD_SHA on $HEAD_BRANCH (superseded or closed); nothing to do."
+            echo "merge=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # A human push onto a Dependabot branch means a human should merge it.
+          others=$(gh pr view "$pr" --json commits \
+            --jq '[.commits[].authors[].login | select(. != "dependabot[bot]")] | length')
+          if [ "$others" -ne 0 ]; then
+            echo "PR #$pr has commits from someone other than Dependabot; leaving it for review."
+            echo "merge=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Dependabot records each update in the commit message under
+          # "updated-dependencies:", one dependency-type/update-type per entry.
+          msg=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA" --jq .commit.message)
+          names=$(grep -c '^- dependency-name:' <<<"$msg" || true)
+          dev=$(grep -c '^  dependency-type: direct:development$' <<<"$msg" || true)
+          small=$(grep -cE '^  update-type: version-update:semver-(patch|minor)$' <<<"$msg" || true)
+          echo "PR #$pr: $names update(s), $dev dev-dependency, $small patch/minor"
+
+          if [ "$names" -gt 0 ] && [ "$dev" -eq "$names" ] && [ "$small" -eq "$names" ]; then
+            echo "merge=true" >> "$GITHUB_OUTPUT"
+            echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          else
+            echo "PR #$pr is outside the auto-merge policy; leaving it for review."
+            echo "merge=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Squash-merge
+        if: steps.check.outputs.merge == 'true'
+        # --match-head-commit refuses the merge if the branch moved after CI ran.
+        run: gh pr merge "${{ steps.check.outputs.pr }}" --squash --match-head-commit "$HEAD_SHA"
+
+      # Pushes made with GITHUB_TOKEN don't trigger other workflows, so the
+      # merge alone would skip master CI and the release draft update. Both
+      # accept workflow_dispatch, which GITHUB_TOKEN is allowed to trigger.
+      - name: Run post-merge workflows on master
+        if: steps.check.outputs.merge == 'true'
+        run: |
+          gh workflow run ci.yml --ref master
+          gh workflow run release-drafter.yml --ref master
