@@ -302,6 +302,8 @@
     "launchDashboard": "Запустить панель мониторинга",
     "usingEnv": "Использование .env...",
     "useEnvConfig": "Используйте конфигурацию .env",
+    "setupTokenLabel": "Токен настройки",
+    "setupTokenPlaceholder": "SETUP_TOKEN из развертывания",
     "envBootstrapHelp": "Начальная загрузка .env доступна только при первом запуске (активные учетные данные: {activeCredentials}).",
     "connectionFailed": "Connection failed"
   },

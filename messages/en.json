@@ -298,6 +298,8 @@
     "launchDashboard": "Launch Dashboard",
     "usingEnv": "Using .env...",
     "useEnvConfig": "Use .env Configuration",
+    "setupTokenLabel": "Setup token",
+    "setupTokenPlaceholder": "SETUP_TOKEN from the deployment",
     "envBootstrapHelp": ".env bootstrap is available only on first run (active credentials: {activeCredentials}).",
     "connectionFailed": "Connection failed"
   },

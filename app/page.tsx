@@ -45,6 +45,7 @@ import { useFilterPresets } from "@/src/hooks/useFilterPresets";
 import { IssueQueueCard } from "@/src/components/dashboard/IssueQueueCard";
 
 import { useStoredString, useStoredStringSet } from "@/src/hooks/useStoredPreference";
+import { SETUP_TOKEN_HEADER } from "@/src/lib/setup-token-header";
 
 const isColumn = (value: string): value is ColumnKey => ["priority", "due", "progress", "updated"].includes(value);
 
@@ -76,6 +77,7 @@ export default function Home() {
   const [allowedStatusIdsByIssue, setAllowedStatusIdsByIssue] = useState<Record<number, number[]>>({});
   const [statusUpdatingIssueIds, setStatusUpdatingIssueIds] = useState<Set<number>>(new Set());
   const [bootstrapBusy, setBootstrapBusy] = useState(false);
+  const [setupToken, setSetupToken] = useState("");
   const [aiSearchOpen, setAiSearchOpen] = useState(false);
   const [ftsSearchOpen, setFtsSearchOpen] = useState(false);
 
@@ -333,11 +335,15 @@ export default function Home() {
   async function bootstrapFromEnv() {
     setBootstrapBusy(true);
     try {
-      const res = await fetch("/api/redmine/bootstrap", { method: "POST" });
+      const res = await fetch("/api/redmine/bootstrap", {
+        method: "POST",
+        headers: setupToken ? { [SETUP_TOKEN_HEADER]: setupToken } : undefined,
+      });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error ?? "Unable to bootstrap from environment");
       }
+      setSetupToken("");
       setUser(data.user);
       await refreshAll();
       await loadActivities();
@@ -595,6 +601,8 @@ export default function Home() {
         bootstrapInfo={bootstrapInfo}
         bootstrapBusy={bootstrapBusy}
         onBootstrapFromEnv={bootstrapFromEnv}
+        setupToken={setupToken}
+        onSetupTokenChange={setSetupToken}
         error={error}
       />
     );
