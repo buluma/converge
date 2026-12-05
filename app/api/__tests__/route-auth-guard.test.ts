@@ -15,7 +15,7 @@ const API_DIR = path.resolve(__dirname, "..");
 
 // Substrings that indicate the route consults an auth mechanism. Keep in sync
 // with src/lib/auth.ts, src/lib/rbac.ts, src/lib/external-auth.ts, and the
-// wrappers that always call one of them (src/lib/replayable-write.ts).
+// wrappers that always call one of them (src/lib/replayable-write.ts, src/lib/slack-channel-policy.ts).
 const AUTH_MARKERS = [
   "requireCurrentUser",
   "getAuthenticatedUserId",
@@ -29,6 +29,7 @@ const AUTH_MARKERS = [
   "requireExternalUser",
   "requireExternalRedmine",
   "runReplayableWrite",
+  "requireSlackChannelRead",
 ];
 
 // Routes that are public by design. Path is relative to app/api/.

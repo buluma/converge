@@ -68,6 +68,15 @@ SLACK_NOTIFY_ON_INTERNAL_NOTE=true
 
 Access the Slack page at `/slack` (linked from the dashboard navigation).
 
+### Who can read which channels
+
+The bot token can read every channel the bot has been added to, so Converge decides on the server which channels its users see:
+
+- Reading needs the `slack:read` permission, which ADMIN, EDITOR and USER have and VIEWER does not.
+- Only the channels in `SLACK_MONITOR_CHANNEL_IDS` and `SLACK_DEFAULT_CHANNEL_ID` can be read, and a request for any other channel id is refused (403) before Slack is called. With neither set, no channel can be read.
+- A listed channel must also be public. Converge has no map from its users to Slack members and no per-user Slack tokens, so it cannot tell who may read a private channel, and refuses them. Privacy is checked with `conversations.info` and remembered for 10 minutes; if Slack cannot answer, the read is refused.
+- These rules apply to `/api/slack/messages`, `/api/slack/thread`, `GET /api/slack/create-issue` and the `/slack` page.
+
 ### Sending Notifications
 
 When `SLACK_NOTIFY_ENABLED=true`, the sync workflow automatically sends notifications:
@@ -109,7 +118,7 @@ curl -X POST http://localhost:3000/api/slack/notify \
 
 ### Test Notification
 
-Send a test notification to verify your setup:
+Send a test notification to verify your setup. It posts to the team's channel, so it needs the `slack:manage` permission (ADMIN only):
 
 ```bash
 curl -X POST http://localhost:3000/api/slack/test
@@ -119,9 +128,9 @@ curl -X POST http://localhost:3000/api/slack/test
 
 | Method | Endpoint                  | Description                                    |
 | ------ | ------------------------- | ---------------------------------------------- |
-| GET    | `/api/slack/messages`     | Fetch channel messages                         |
-| GET    | `/api/slack/thread`       | Fetch thread replies                           |
-| POST   | `/api/slack/test`         | Send test notification                         |
+| GET    | `/api/slack/messages`     | Fetch channel messages (`slack:read`, listed public channels only) |
+| GET    | `/api/slack/thread`       | Fetch thread replies (`slack:read`, listed public channels only) |
+| POST   | `/api/slack/test`         | Send test notification (`slack:manage`)        |
 | POST   | `/api/slack/notify`       | Send custom notification (webhook)             |
 | GET    | `/api/slack/notify`       | Check notifier status                          |
 | POST   | `/api/slack/create-issue` | Create Redmine issue from Slack message via AI |
@@ -149,7 +158,7 @@ curl -X POST http://localhost:3000/api/slack/test
 | ------------------------------- | ------- | ------------------------------------ |
 | `SLACK_BOT_TOKEN`               | -       | Bot OAuth token (required)           |
 | `SLACK_DEFAULT_CHANNEL_ID`      | -       | Primary channel to read from         |
-| `SLACK_MONITOR_CHANNEL_IDS`     | []      | Additional channels to monitor       |
+| `SLACK_MONITOR_CHANNEL_IDS`     | []      | Additional channels to monitor; with the default channel, the only channels that can be read |
 | `SLACK_REFRESH_INTERVAL_MS`     | 30000   | Auto-refresh interval (30s)          |
 | `SLACK_NOTIFY_ENABLED`          | false   | Enable Redmine→Slack notifications   |
 | `SLACK_NOTIFY_CHANNEL_ID`       | -       | Channel for notifications            |

@@ -5,6 +5,7 @@ const mockEnv: {
   slackBotToken: string | undefined;
   slackNotifyChannelId: string | undefined;
   slackDefaultChannelId: string | undefined;
+  slackMonitorChannelIds: string[];
   slackNotifyOnCreate: boolean;
   slackNotifyOnUpdate: boolean;
   slackNotifyOnStatusChange: boolean;
@@ -15,6 +16,8 @@ const mockEnv: {
   slackBotToken: "xoxb-test-token",
   slackNotifyChannelId: "C123456",
   slackDefaultChannelId: "C789012",
+  // C123 stands for a listed public channel; C999 is listed but private (see MockSlackClient.getChannelInfo).
+  slackMonitorChannelIds: ["C123", "C999"],
   slackNotifyOnCreate: true,
   slackNotifyOnUpdate: true,
   slackNotifyOnStatusChange: true,
@@ -35,8 +38,14 @@ const MockSlackNotifier = class {
   testNotification = mockNotifierTestNotification;
 };
 
+const mockGetChannelInfo = vi.fn(async (id: string) => ({ id, name: `chan-${id}`, isPrivate: id === "C999" }));
+const mockGetChannelMessages = vi.fn().mockResolvedValue([{ user: "U123", text: "Hi", ts: "1.1" }]);
+const mockGetThreadReplies = vi.fn();
+
 class MockSlackClient {
-  getThreadReplies = vi.fn().mockResolvedValue([
+  getChannelInfo = mockGetChannelInfo;
+  getChannelMessages = mockGetChannelMessages;
+  getThreadReplies = mockGetThreadReplies.mockResolvedValue([
     { user: "U123", text: "Hello", ts: "1234567890.123" },
     { user: "U456", text: "World", ts: "1234567890.456" },
   ]);
@@ -49,11 +58,17 @@ class MockSlackClient {
 }
 
 const mockGetAuthenticatedUserId = vi.fn();
+// Grants every permission unless a test removes one.
+const mockHasPermission = vi.fn(async (_userId: string, _permission: string) => true);
 const mockRequireExternalScope = vi.fn();
 const SLACK_CLIENT = { name: "slack", keys: [], scopes: ["slack:notify", "slack:read"] };
 
 vi.mock("@/src/lib/auth", () => ({
   getAuthenticatedUserId: mockGetAuthenticatedUserId,
+}));
+
+vi.mock("@/src/lib/rbac", () => ({
+  hasPermission: mockHasPermission,
 }));
 
 vi.mock("@/src/lib/external-auth", () => ({
@@ -81,10 +96,12 @@ vi.mock("@/src/lib/log", () => ({
 }));
 
 describe("Slack test route", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     mockGetAuthenticatedUserId.mockResolvedValue("user_1");
     mockRequireExternalScope.mockReturnValue(SLACK_CLIENT);
+    mockHasPermission.mockImplementation(async () => true);
+    (await import("@/src/lib/slack-channel-policy")).clearSlackChannelPrivacyCache();
   });
 
   describe("POST /api/slack/test", () => {
@@ -93,6 +110,15 @@ describe("Slack test route", () => {
       const { POST } = await import("@/app/api/slack/test/route");
       const response = await POST();
       expect(response.status).toBe(401);
+    });
+
+    it("returns 403 without slack:manage and posts nothing", async () => {
+      mockHasPermission.mockImplementation(async (_userId, permission) => permission !== "slack:manage");
+      const { POST } = await import("@/app/api/slack/test/route");
+      const response = await POST();
+      expect(response.status).toBe(403);
+      expect(mockHasPermission).toHaveBeenCalledWith("user_1", "slack:manage");
+      expect(mockNotifierTestNotification).not.toHaveBeenCalled();
     });
 
     it("returns 500 when slack bot token not configured", async () => {
@@ -144,10 +170,12 @@ describe("Slack test route", () => {
 });
 
 describe("Slack thread route", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     mockGetAuthenticatedUserId.mockResolvedValue("user_1");
     mockRequireExternalScope.mockReturnValue(SLACK_CLIENT);
+    mockHasPermission.mockImplementation(async () => true);
+    (await import("@/src/lib/slack-channel-policy")).clearSlackChannelPrivacyCache();
   });
 
   describe("GET /api/slack/thread", () => {
@@ -192,6 +220,33 @@ describe("Slack thread route", () => {
       expect(response.status).toBe(400);
     });
 
+    it("returns 403 without slack:read and fetches nothing", async () => {
+      mockEnv.slackBotToken = "xoxb-test-token";
+      mockHasPermission.mockImplementation(async (_userId, permission) => permission !== "slack:read");
+      const { GET } = await import("@/app/api/slack/thread/route");
+      const response = await GET(createNextRequest("http://localhost/api/slack/thread?channelId=C123&threadTs=1"));
+      expect(response.status).toBe(403);
+      expect(mockGetChannelInfo).not.toHaveBeenCalled();
+      expect(mockGetThreadReplies).not.toHaveBeenCalled();
+    });
+
+    it("returns 403 for a channel the deployment does not list, before calling Slack", async () => {
+      mockEnv.slackBotToken = "xoxb-test-token";
+      const { GET } = await import("@/app/api/slack/thread/route");
+      const response = await GET(createNextRequest("http://localhost/api/slack/thread?channelId=CSECRET&threadTs=1"));
+      expect(response.status).toBe(403);
+      expect(mockGetChannelInfo).not.toHaveBeenCalled();
+      expect(mockGetThreadReplies).not.toHaveBeenCalled();
+    });
+
+    it("returns 403 for a listed channel that Slack reports private, without reading its replies", async () => {
+      mockEnv.slackBotToken = "xoxb-test-token";
+      const { GET } = await import("@/app/api/slack/thread/route");
+      const response = await GET(createNextRequest("http://localhost/api/slack/thread?channelId=C999&threadTs=1"));
+      expect(response.status).toBe(403);
+      expect(mockGetThreadReplies).not.toHaveBeenCalled();
+    });
+
     it("returns thread messages successfully", async () => {
       mockEnv.slackBotToken = "xoxb-test-token";
 
@@ -210,7 +265,7 @@ describe("Slack thread route", () => {
 });
 
 describe("Slack notify route", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     mockGetAuthenticatedUserId.mockResolvedValue("user_1");
     mockRequireExternalScope.mockReturnValue(SLACK_CLIENT);
@@ -380,5 +435,78 @@ describe("Slack notify route", () => {
       expect(response.status).toBe(200);
       expect((await response.json()).configured).toBe(true);
     });
+  });
+});
+
+describe("Slack messages route", () => {
+  const createNextRequest = (url: string): NextRequest => {
+    const req = new Request(url) as unknown as { nextUrl: URL };
+    req.nextUrl = new URL(url);
+    return req as unknown as NextRequest;
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockEnv.slackBotToken = "xoxb-test-token";
+    mockEnv.slackDefaultChannelId = "C789012";
+    mockGetAuthenticatedUserId.mockResolvedValue("user_1");
+    mockHasPermission.mockImplementation(async () => true);
+    (await import("@/src/lib/slack-channel-policy")).clearSlackChannelPrivacyCache();
+  });
+
+  it("returns 401 when unauthenticated", async () => {
+    mockGetAuthenticatedUserId.mockResolvedValue(null);
+    const { GET } = await import("@/app/api/slack/messages/route");
+    const response = await GET(createNextRequest("http://localhost/api/slack/messages?channelId=C123"));
+    expect(response.status).toBe(401);
+  });
+
+  it("returns 403 without slack:read", async () => {
+    mockHasPermission.mockImplementation(async (_userId, permission) => permission !== "slack:read");
+    const { GET } = await import("@/app/api/slack/messages/route");
+    const response = await GET(createNextRequest("http://localhost/api/slack/messages?channelId=C123"));
+    expect(response.status).toBe(403);
+    expect(mockGetChannelMessages).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for an unlisted channel without calling Slack", async () => {
+    const { GET } = await import("@/app/api/slack/messages/route");
+    const response = await GET(createNextRequest("http://localhost/api/slack/messages?channelId=CSECRET"));
+    expect(response.status).toBe(403);
+    expect(mockGetChannelInfo).not.toHaveBeenCalled();
+    expect(mockGetChannelMessages).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a listed private channel", async () => {
+    const { GET } = await import("@/app/api/slack/messages/route");
+    const response = await GET(createNextRequest("http://localhost/api/slack/messages?channelId=C999"));
+    expect(response.status).toBe(403);
+    expect(mockGetChannelMessages).not.toHaveBeenCalled();
+  });
+
+  it("reads a listed public channel, and the default channel when none is given", async () => {
+    const { GET } = await import("@/app/api/slack/messages/route");
+    const listed = await GET(createNextRequest("http://localhost/api/slack/messages?channelId=C123"));
+    expect(listed.status).toBe(200);
+    expect(mockGetChannelMessages).toHaveBeenCalledWith("C123", { limit: 100 });
+
+    const byDefault = await GET(createNextRequest("http://localhost/api/slack/messages"));
+    expect(byDefault.status).toBe(200);
+    expect(mockGetChannelMessages).toHaveBeenLastCalledWith("C789012", { limit: 100 });
+  });
+
+  it("refuses when Slack cannot say whether a channel is private", async () => {
+    mockGetChannelInfo.mockRejectedValueOnce(new Error("Slack API error: ratelimited"));
+    const { GET } = await import("@/app/api/slack/messages/route");
+    const response = await GET(createNextRequest("http://localhost/api/slack/messages?channelId=C123"));
+    expect(response.status).toBe(502);
+    expect(mockGetChannelMessages).not.toHaveBeenCalled();
+  });
+
+  it("checks a channel's privacy once and reuses the answer", async () => {
+    const { GET } = await import("@/app/api/slack/messages/route");
+    await GET(createNextRequest("http://localhost/api/slack/messages?channelId=C123"));
+    await GET(createNextRequest("http://localhost/api/slack/messages?channelId=C123"));
+    expect(mockGetChannelInfo).toHaveBeenCalledTimes(1);
   });
 });

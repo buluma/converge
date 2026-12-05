@@ -17,7 +17,7 @@ export type Permission =
   | "sync:trigger" | "sync:view"
   | "users:manage" | "users:view"
   | "audit:view" | "ops:view"
-  | "slack:manage";
+  | "slack:read" | "slack:manage";
 
 // Role to permissions mapping
 const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
@@ -28,7 +28,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "sync:trigger", "sync:view",
     "users:manage", "users:view",
     "audit:view", "ops:view",
-    "slack:manage",
+    "slack:read", "slack:manage",
   ],
   EDITOR: [
     "issues:read", "issues:write",
@@ -37,6 +37,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "sync:trigger", "sync:view",
     "users:view",
     "audit:view", "ops:view",
+    "slack:read",
   ],
   USER: [
     "issues:read", "issues:write",
@@ -44,6 +45,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "time_entries:read", "time_entries:write",
     "sync:view",
     "audit:view",
+    // CON-63: reading the team's Slack channels is a permission of its own, withheld from VIEWER.
+    "slack:read",
   ],
   VIEWER: [
     "issues:read",

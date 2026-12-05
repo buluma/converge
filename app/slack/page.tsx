@@ -1,5 +1,7 @@
 import { requireCurrentUser } from "@/src/lib/auth";
 import { env } from "@/src/lib/env";
+import { hasPermission } from "@/src/lib/rbac";
+import { readableSlackChannelIds } from "@/src/lib/slack-channel-policy";
 import { SlackClient, type SlackMessage } from "@/src/lib/slack";
 import { SlackMessagesClient } from "./slack-client";
 import { SlackErrorView } from "./error-view";
@@ -8,45 +10,41 @@ export const runtime = "nodejs";
 
 export default async function SlackPage() {
   // Validate session
-  await requireCurrentUser();
+  const user = await requireCurrentUser();
 
   let error: string | null = null;
   let messages: SlackMessage[] = [];
   let initialUserNames: Record<string, string> = {};
   let channels: Array<{ id: string; name: string }> = [];
   const defaultChannelId = env.slackDefaultChannelId || "";
+  let initialChannelId = defaultChannelId;
 
   try {
+    if (!(await hasPermission(user.id, "slack:read"))) {
+      throw new Error("You do not have permission to read Slack.");
+    }
     if (!env.slackBotToken) {
       throw new Error("Slack bot token not configured.");
     }
 
     const slack = new SlackClient(env.slackBotToken);
     
-    // Get list of channels
-    const allChannels = await slack.getChannels();
-    
-    // Filter to monitored channels if configured
-    if (env.slackMonitorChannelIds.length > 0) {
-      channels = allChannels.filter(c => env.slackMonitorChannelIds.includes(c.id));
-    } else {
-      channels = allChannels;
+    // CON-63: only the channels the API will serve (src/lib/slack-channel-policy.ts): the listed ones that are public.
+    // Unconfigured deployments used to fall back to every channel the bot could see.
+    const readable = readableSlackChannelIds();
+    if (readable.length === 0) {
+      throw new Error("No Slack channels configured: set SLACK_MONITOR_CHANNEL_IDS or SLACK_DEFAULT_CHANNEL_ID.");
     }
-
+    const infos = await Promise.all(readable.map((id) => slack.getChannelInfo(id).catch(() => null)));
+    channels = infos
+      .filter((info): info is NonNullable<typeof info> => info !== null && !info.isPrivate)
+      .map(({ id, name }) => ({ id, name }));
     if (channels.length === 0) {
-      if (defaultChannelId) {
-        try {
-          const info = await slack.getChannelInfo(defaultChannelId);
-          channels = [info];
-        } catch {
-          throw new Error("No Slack channels configured and default channel invalid.");
-        }
-      } else {
-        throw new Error("No Slack channels configured.");
-      }
+      throw new Error("None of the configured Slack channels is a public channel the bot can read.");
     }
 
-    const targetChannelId = defaultChannelId || (channels.length > 0 ? channels[0].id : null);
+    const targetChannelId = channels.some((c) => c.id === defaultChannelId) ? defaultChannelId : channels[0].id;
+    initialChannelId = targetChannelId;
 
     if (targetChannelId) {
       messages = await slack.getChannelMessages(targetChannelId);
@@ -69,7 +67,7 @@ export default async function SlackPage() {
         <SlackMessagesClient 
           initialMessages={messages} 
           initialUserNames={initialUserNames}
-          channelId={defaultChannelId}
+          channelId={initialChannelId}
           channels={channels}
           refreshIntervalMs={env.slackRefreshIntervalMs}
           channelCount={channels.length}

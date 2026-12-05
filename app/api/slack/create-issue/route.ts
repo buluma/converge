@@ -1,6 +1,7 @@
 import { getLLMProviderManager } from '@/src/lib/llm-provider';
 import { requireCurrentUser, requireRedmineClientForUser } from '@/src/lib/auth';
 import { jsonError } from '@/src/lib/http';
+import { requireSlackChannelRead } from '@/src/lib/slack-channel-policy';
 import { trackFailure } from '@/src/lib/telemetry';
 import type { RedmineClient } from '@/src/lib/redmine';
 
@@ -122,16 +123,13 @@ async function createRedmineIssueFromSlack(
  */
 export async function GET(request: Request) {
   try {
-    const user = await requireCurrentUser();
     const { searchParams } = new URL(request.url);
-    
-    const channelId = searchParams.get('channelId') || process.env.SLACK_DEFAULT_CHANNEL_ID;
+    // CON-63: slack:read and the deployment's channel list, checked before any message is fetched.
+    const access = await requireSlackChannelRead(searchParams.get('channelId'));
+    if (access instanceof Response) return access;
+    const { userId, channelId } = access;
     const threadTs = searchParams.get('threadTs');
     const limit = parseInt(searchParams.get('limit') || '20', 10);
-    
-    if (!channelId) {
-      return jsonError('SLACK_DEFAULT_CHANNEL_ID not configured', 400);
-    }
 
     // Get Slack messages
     const messages = await fetchSlackMessages(channelId, threadTs, limit);
@@ -146,7 +144,7 @@ export async function GET(request: Request) {
     // Analyze messages with LLM to find issue-worthy content
     let client;
     try {
-      const conn = await requireRedmineClientForUser(user.id);
+      const conn = await requireRedmineClientForUser(userId);
       client = conn.client;
     } catch {
       return jsonError('Redmine not connected', 400);

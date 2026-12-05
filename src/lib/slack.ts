@@ -133,7 +133,7 @@ export class SlackClient {
     }
   }
 
-  async getChannelInfo(channelId: string): Promise<{ id: string; name: string }> {
+  async getChannelInfo(channelId: string): Promise<{ id: string; name: string; isPrivate: boolean }> {
     try {
       const result = await this.client.conversations.info({
         channel: channelId,
@@ -146,6 +146,7 @@ export class SlackClient {
       return {
         id: result.channel.id ?? channelId,
         name: result.channel.name ?? "unknown",
+        isPrivate: result.channel.is_private === true,
       };
     } catch (error) {
       if (error instanceof Error) {

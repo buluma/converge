@@ -1,33 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedUserId } from "@/src/lib/auth";
-import { env } from "@/src/lib/env";
-import { SlackClient } from "@/src/lib/slack";
+import { requireSlackChannelRead } from "@/src/lib/slack-channel-policy";
 import { trackFailure } from "@/src/lib/telemetry";
 
 export async function GET(request: NextRequest) {
-  if (!(await getAuthenticatedUserId())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const searchParams = request.nextUrl.searchParams;
-  const channelId = searchParams.get("channelId") || env.slackDefaultChannelId;
-
-  if (!env.slackBotToken) {
-    return NextResponse.json(
-      { error: "Slack bot token not configured" },
-      { status: 500 }
-    );
-  }
-
-  if (!channelId) {
-    return NextResponse.json(
-      { error: "Channel ID not provided" },
-      { status: 400 }
-    );
-  }
+  // CON-63: slack:read and the deployment's channel list, checked before any message is fetched.
+  const access = await requireSlackChannelRead(request.nextUrl.searchParams.get("channelId"));
+  if (access instanceof NextResponse) return access;
+  const { channelId, slack: slackClient } = access;
 
   try {
-    const slackClient = new SlackClient(env.slackBotToken);
     const messages = await slackClient.getChannelMessages(channelId, { limit: 100 });
 
     // Collect all user IDs for name lookup
