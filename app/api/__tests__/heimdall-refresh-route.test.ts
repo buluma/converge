@@ -6,7 +6,10 @@ const mockImport = vi.fn();
 const mockGetPortals = vi.fn();
 
 vi.mock("@/src/lib/db", () => ({ prisma: { user: { findUnique: mockUserFindUnique } } }));
-vi.mock("@/src/lib/auth", () => ({ getAuthenticatedUserId: mockGetUserId }));
+vi.mock("@/src/lib/auth", () => ({
+  getAuthenticatedUserId: mockGetUserId,
+  requireCurrentUser: vi.fn(),
+}));
 vi.mock("@/src/lib/streamline-import", () => ({
   getStreamlinePortals: mockGetPortals,
   importStreamlineLogsFromAPI: mockImport,
@@ -30,7 +33,34 @@ describe("POST /api/heimdall/refresh", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetUserId.mockResolvedValue("u1");
-    mockUserFindUnique.mockResolvedValue({ id: "u1", emailOrUsername: "admin" });
+    mockUserFindUnique.mockResolvedValue({ id: "u1", emailOrUsername: "admin", role: "ADMIN" });
+  });
+
+  it.each(["VIEWER", "USER"])("forbids %s callers before accessing portals", async (role) => {
+    mockUserFindUnique.mockResolvedValue({ id: "u1", emailOrUsername: "caller", role });
+    mockGetPortals.mockReturnValue([SA]);
+    mockImport.mockResolvedValue(importResult(3));
+    const { POST } = await import("@/app/api/heimdall/refresh/route");
+
+    const res = await POST();
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, error: "Forbidden" });
+    expect(mockGetPortals).not.toHaveBeenCalled();
+    expect(mockImport).not.toHaveBeenCalled();
+  });
+
+  it.each(["EDITOR", "ADMIN"])("allows %s callers to import logs", async (role) => {
+    mockUserFindUnique.mockResolvedValue({ id: "u1", emailOrUsername: "caller", role });
+    mockGetPortals.mockReturnValue([SA]);
+    mockImport.mockResolvedValue(importResult(3));
+    const { POST } = await import("@/app/api/heimdall/refresh/route");
+
+    const res = await POST();
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true });
+    expect(mockImport).toHaveBeenCalledTimes(1);
   });
 
   it("imports from every configured portal and sums the results", async () => {

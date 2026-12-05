@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/src/lib/db";
+import { hasPermission } from "@/src/lib/rbac";
 import { getSessionUserId } from "@/src/lib/session";
 import { HeimdallDashboardView } from "./heimdall-dashboard-view";
 
@@ -41,8 +42,7 @@ export default async function HeimdallPage() {
     redirect("/");
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user) {
+  if (!(await hasPermission(userId, "ops:view"))) {
     redirect("/");
   }
 

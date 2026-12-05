@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { ThemeToggle } from "./ThemeToggle";
 import { useI18n } from "./I18nProvider";
 import { ModalDialog } from "./ModalDialog";
+import { OpsViewContext } from "./OpsViewContext";
 
 type NavItem = { href: string; labelKey: string; icon: string; group?: string; mobilePrimary?: boolean };
 
@@ -27,6 +28,8 @@ const navItems: NavItem[] = [
 
 export function AppNav() {
   const pathname = usePathname();
+  const canViewOps = useContext(OpsViewContext);
+  const visibleItems = navItems.filter((item) => item.href !== "/heimdall" || canViewOps);
   const [collapsed, setCollapsed] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -56,7 +59,7 @@ export function AppNav() {
   }, [collapsed]);
 
   // Group nav items
-  const groupedItems = navItems.reduce((acc, item) => {
+  const groupedItems = visibleItems.reduce((acc, item) => {
     const group = item.group || "Other";
     if (!acc[group]) acc[group] = [];
     acc[group].push(item);
@@ -137,7 +140,7 @@ export function AppNav() {
               <button type="button" onClick={() => setMobileMoreOpen(false)} aria-label={t("common.close", "Close")}>✕</button>
             </div>
             <div className="nav-mobile-sheet-list">
-              {navItems.filter((item) => !item.mobilePrimary).map((item) => (
+              {visibleItems.filter((item) => !item.mobilePrimary).map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}

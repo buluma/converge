@@ -11,6 +11,7 @@ import { ErrorLoggerProvider } from "@/src/components/ErrorLoggerProvider";
 import { OfflineBanner } from "@/src/components/OfflineBanner";
 import { SyncQueueInitializer } from "@/src/components/SyncQueueInitializer";
 import { ServiceWorkerRegistrar } from "@/src/components/ServiceWorkerRegistrar";
+import { OpsViewProvider } from "@/src/components/OpsViewContext";
 import { AppNav } from "@/src/components/AppNav";
 import { NotificationsPanel } from "@/src/components/NotificationsPanel";
 import { ToastProvider } from "@/src/components/ToastProvider";
@@ -19,6 +20,7 @@ import { OfflineAccountProvider } from "@/src/components/OfflineAccountProvider"
 import { ThemeProvider } from "@/src/components/ThemeProvider";
 import { ConstellationBackground } from "@/src/components/ConstellationBackground";
 import React from 'react';
+import { hasPermission } from "@/src/lib/rbac";
 import { getSessionUserId } from "@/src/lib/session";
 
 const sora = Sora({
@@ -62,6 +64,7 @@ export default async function RootLayout({
 }>) {
   const userId = await getSessionUserId();
   const isAuthenticated = !!userId;
+  const canViewOps = userId ? await hasPermission(userId, "ops:view") : false;
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -82,15 +85,17 @@ export default async function RootLayout({
                 <OfflineBanner />
                 <SyncQueueInitializer />
                 <ServiceWorkerRegistrar />
-                {isAuthenticated && <AppNav />}
-                {isAuthenticated && (
-                  <div className="global-notif-shell">
-                    <NotificationsPanel />
+                <OpsViewProvider canViewOps={canViewOps}>
+                  {isAuthenticated && <AppNav />}
+                  {isAuthenticated && (
+                    <div className="global-notif-shell">
+                      <NotificationsPanel />
+                    </div>
+                  )}
+                  <div className={isAuthenticated ? "main-content" : "main-content main-content--full"}>
+                    {children}
                   </div>
-                )}
-                <div className={isAuthenticated ? "main-content" : "main-content main-content--full"}>
-                  {children}
-                </div>
+                </OpsViewProvider>
               </I18nProvider>
             </OfflineAccountProvider>
           </ToastProvider>
