@@ -450,6 +450,26 @@
     "due": "Verval: {date}",
     "noDesc": "Geen beskrywing nie."
   },
+  "peek": {
+    "title": "Vinnige blik op kwessie",
+    "navigate": "Navigeer kwessies",
+    "previous": "Vorige kwessie",
+    "previousHint": "Vorige (k / ↑)",
+    "next": "Volgende kwessie",
+    "nextHint": "Volgende (j / ↓)",
+    "fullPage": "Volle bladsy",
+    "fullPageHint": "Maak volle bladsy oop",
+    "notFound": "Kwessie nie gevind nie",
+    "loadFailed": "Kon nie kwessie laai nie",
+    "recentComments": "Onlangse kommentaar",
+    "githubLinks": "GitHub-skakels",
+    "viewInRedmine": "Bekyk in Redmine",
+    "overdue": "{days}d agterstallig",
+    "dueToday": "Sperdatum vandag",
+    "dueIn": "Sperdatum oor {days}d",
+    "resizePanel": "Verander breedte van kaartjiepaneel",
+    "resizeHint": "Sleep om grootte te verander, dubbelklik om terug te stel"
+  },
   "drawer": {
     "noProject": "Geen projek nie",
     "noPriority": "Geen prioriteit nie",

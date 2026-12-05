@@ -5,7 +5,10 @@ import { IssueQuickPeek } from "../IssueQuickPeek";
 const widthKey = "converge.issueQuickPeek.width";
 
 vi.mock("../I18nProvider", () => ({
-  useI18n: () => ({ t: (_key: string, fallback: string) => fallback }),
+  useI18n: () => ({
+    t: (_key: string, variables?: Record<string, string | number> | string, fallback?: string) =>
+      typeof variables === "string" ? variables : fallback ?? _key,
+  }),
 }));
 
 const props = { issueId: 42, onClose: vi.fn(), onOpenFullPage: vi.fn() };
@@ -116,4 +119,32 @@ it("ignores an invalid saved width and tolerates unavailable storage", () => {
   render(<IssueQuickPeek {...props} />);
   fireEvent.keyDown(handle(), { key: "ArrowLeft" });
   expect(handle()).toHaveAttribute("aria-valuenow", "584");
+
+  // The preference hook keeps that width in module memory; drop it so later tests read storage again.
+  vi.restoreAllMocks();
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: widthKey })); });
+  expect(handle()).toHaveAttribute("aria-valuenow", "560");
+});
+
+it("resets to the default width on double-click", () => {
+  window.localStorage.setItem(widthKey, "900");
+  render(<IssueQuickPeek {...props} />);
+  expect(handle()).toHaveAttribute("aria-valuenow", "900");
+
+  fireEvent.doubleClick(handle());
+  expect(handle()).toHaveAttribute("aria-valuenow", "560");
+  expect(screen.getByRole("dialog")).toHaveStyle({ width: "560px" });
+  expect(window.localStorage.getItem(widthKey)).toBe("560");
+});
+
+it("follows a width saved in another tab", () => {
+  render(<IssueQuickPeek {...props} />);
+  expect(handle()).toHaveAttribute("aria-valuenow", "560");
+
+  act(() => {
+    window.localStorage.setItem(widthKey, "820");
+    window.dispatchEvent(new StorageEvent("storage", { key: widthKey, newValue: "820" }));
+  });
+  expect(handle()).toHaveAttribute("aria-valuenow", "820");
+  expect(screen.getByRole("dialog")).toHaveStyle({ width: "820px" });
 });
