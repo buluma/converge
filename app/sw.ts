@@ -1,6 +1,6 @@
-import { defaultCache } from "@serwist/next/worker";
-import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
-import { Serwist } from "serwist";
+import type { PrecacheEntry, PrecacheFallbackEntry, SerwistGlobalConfig } from "serwist";
+import { NetworkOnly, PrecacheFallbackPlugin, Serwist } from "serwist";
+import { runtimeCaching } from "./sw-runtime-caching";
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -18,20 +18,54 @@ const serwist = new Serwist({
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
-  runtimeCaching: defaultCache,
-  fallbacks: {
-    entries: [
-      {
-        url: "/~offline",
-        matcher({ request }) {
-          return request.destination === "document";
-        },
-      },
-    ],
-  },
+  runtimeCaching,
 });
 
+const offlineFallback = {
+  url: "/~offline",
+  matcher({ request }: { request: Request }) {
+    return request.destination === "document";
+  },
+} satisfies PrecacheFallbackEntry;
+
+// Document requests still need a strategy to serve the precached offline page.
+serwist.registerCapture(offlineFallback.matcher, new NetworkOnly({
+  plugins: [new PrecacheFallbackPlugin({ fallbackUrls: [offlineFallback], serwist })],
+}));
+
 serwist.addEventListeners();
+
+// Runtime cache names used by @serwist/next's defaultCache before this worker.
+const legacyRuntimeCacheNames = new Set([
+  "google-fonts-webfonts",
+  "google-fonts-stylesheets",
+  "static-font-assets",
+  "static-image-assets",
+  "next-static-js-assets",
+  "next-image",
+  "static-audio-assets",
+  "static-video-assets",
+  "static-js-assets",
+  "static-style-assets",
+  "next-data",
+  "static-data-assets",
+  "apis",
+  "pages-rsc-prefetch",
+  "pages-rsc",
+  "pages",
+  "others",
+  "cross-origin",
+]);
+
+const runtimeCacheNames = new Set(runtimeCaching.map(({ handler }) => handler.cacheName));
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.keys().then((names) => Promise.all(
+    names
+      .filter((name) => legacyRuntimeCacheNames.has(name) && !runtimeCacheNames.has(name))
+      .map((name) => caches.delete(name))
+  )));
+});
 
 // Background Sync support
 self.addEventListener("sync", (event) => {
