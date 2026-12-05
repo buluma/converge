@@ -1425,6 +1425,36 @@
   to   { transform: translateX(0); }
 }
 
+.peek-resize-handle {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: 14px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.peek-resize-handle::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 18px);
+  left: 4px;
+  width: 3px;
+  height: 36px;
+  border-radius: 2px;
+  background: var(--ink-soft);
+}
+
+.peek-resize-handle:is(:hover, :active, :focus-visible)::before {
+  background: var(--accent);
+}
+
+.peek-resize-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .peek-header {
   display: flex;
   align-items: center;

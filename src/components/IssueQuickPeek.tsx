@@ -1,11 +1,114 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
 import { MarkdownBlock } from "@/src/components/MarkdownBlock";
 import { ModalDialog } from "@/src/components/ModalDialog";
 import { useI18n } from "@/src/components/I18nProvider";
 import { redmineIssueUrl, issueDisplayId, dueInDays } from "@/src/lib/issue-utils";
+import { useStoredString } from "@/src/hooks/useStoredPreference";
 import type { Issue } from "@/src/types/dashboard";
+
+const PANEL_WIDTH_KEY = "converge.issueQuickPeek.width";
+const DEFAULT_PANEL_WIDTH = 560;
+const MIN_PANEL_WIDTH = 360;
+const MOBILE_VIEWPORT_WIDTH = 640;
+const MIN_BACKDROP_WIDTH = 48;
+const KEYBOARD_RESIZE_STEP = 24;
+
+function subscribeToViewport(onResize: () => void) {
+  window.addEventListener("resize", onResize);
+  return () => window.removeEventListener("resize", onResize);
+}
+
+function IssueQuickPeekPanel({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const { t } = useI18n();
+  const viewportWidth = useSyncExternalStore(subscribeToViewport, () => window.innerWidth, () => 0);
+  // The shared preference hook keeps open tabs in step and falls back to memory when storage is unavailable.
+  const [savedWidth, setSavedWidth] = useStoredString(PANEL_WIDTH_KEY, String(DEFAULT_PANEL_WIDTH));
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+
+  const parsedWidth = Number(savedWidth);
+  const preferredWidth = Number.isFinite(parsedWidth) && parsedWidth >= MIN_PANEL_WIDTH ? parsedWidth : DEFAULT_PANEL_WIDTH;
+  const canResize = viewportWidth > MOBILE_VIEWPORT_WIDTH;
+  const maxWidth = viewportWidth - MIN_BACKDROP_WIDTH;
+  const clampWidth = (width: number) => Math.max(MIN_PANEL_WIDTH, Math.min(maxWidth, width));
+  const width = clampWidth(dragWidth ?? preferredWidth);
+
+  function saveWidth(nextWidth: number) {
+    setSavedWidth(String(nextWidth));
+  }
+
+  function getDragWidth(event: PointerEvent<HTMLDivElement>) {
+    const currentDrag = drag.current;
+    if (!canResize || currentDrag?.pointerId !== event.pointerId) return null;
+    return clampWidth(currentDrag.startWidth + currentDrag.startX - event.clientX);
+  }
+
+  function cancelResize(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current?.pointerId !== event.pointerId) return;
+    drag.current = null;
+    setDragWidth(null);
+  }
+
+  return (
+    <ModalDialog
+      open
+      onClose={onClose}
+      labelledBy="issue-quick-peek-title"
+      backdropClassName="peek-backdrop"
+      dialogClassName="peek-panel"
+      dialogStyle={viewportWidth ? { width: canResize ? width : "100%" } : undefined}
+    >
+      {children}
+      <div
+        className="peek-resize-handle"
+        role="separator"
+        hidden={!canResize}
+        tabIndex={canResize ? 0 : -1}
+        aria-label={t("peek.resizePanel", "Resize ticket panel")}
+        title={t("peek.resizeHint", "Drag to resize, double-click to reset")}
+        aria-controls="issue-quick-peek-body"
+        aria-orientation="vertical"
+        aria-valuemin={MIN_PANEL_WIDTH}
+        aria-valuemax={maxWidth}
+        aria-valuenow={width}
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
+        }}
+        onPointerMove={(event) => {
+          const nextWidth = getDragWidth(event);
+          if (nextWidth !== null) setDragWidth(nextWidth);
+        }}
+        onPointerUp={(event) => {
+          const nextWidth = getDragWidth(event);
+          if (nextWidth !== null && nextWidth !== drag.current?.startWidth) saveWidth(nextWidth);
+          cancelResize(event);
+        }}
+        onDoubleClick={() => saveWidth(DEFAULT_PANEL_WIDTH)}
+        onPointerCancel={cancelResize}
+        onLostPointerCapture={cancelResize}
+        onKeyDown={(event) => {
+          let nextWidth: number;
+          switch (event.key) {
+            case "ArrowLeft": nextWidth = width + KEYBOARD_RESIZE_STEP; break;
+            case "ArrowRight": nextWidth = width - KEYBOARD_RESIZE_STEP; break;
+            case "Home": nextWidth = MIN_PANEL_WIDTH; break;
+            case "End": nextWidth = maxWidth; break;
+            default: return;
+          }
+          event.preventDefault();
+          nextWidth = clampWidth(nextWidth);
+          if (nextWidth !== width) saveWidth(nextWidth);
+        }}
+      />
+    </ModalDialog>
+  );
+}
 
 type Props = {
   issueId: number | null;
@@ -67,9 +170,9 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
   const due = issue ? dueInDays(issue.dueDate) : null;
   const dueBadge =
     due === null ? null :
-    due < 0 ? <span className="peek-badge badge-overdue">Overdue {Math.abs(due)}d</span> :
-    due === 0 ? <span className="peek-badge badge-today">Due today</span> :
-    due <= 3 ? <span className="peek-badge badge-soon">Due in {due}d</span> : null;
+    due < 0 ? <span className="peek-badge badge-overdue">{t("peek.overdue", { days: Math.abs(due) }, "Overdue {days}d")}</span> :
+    due === 0 ? <span className="peek-badge badge-today">{t("peek.dueToday", "Due today")}</span> :
+    due <= 3 ? <span className="peek-badge badge-soon">{t("peek.dueIn", { days: due }, "Due in {days}d")}</span> : null;
 
   const recentJournals = issue?.journals
     .filter((j) => j.notes?.trim())
@@ -78,15 +181,9 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
 
   return (
     <>
-      <ModalDialog
-        open
-        onClose={onClose}
-        labelledBy="issue-quick-peek-title"
-        backdropClassName="peek-backdrop"
-        dialogClassName="peek-panel"
-      >
+      <IssueQuickPeekPanel onClose={onClose}>
         <div className="peek-header">
-          <span id="issue-quick-peek-title" className="sr-only">Issue quick peek</span>
+          <span id="issue-quick-peek-title" className="sr-only">{t("peek.title", "Issue quick peek")}</span>
           <div className="peek-header-meta">
             {issue && (
               <span className="peek-issue-id">{issueDisplayId(issue)}</span>
@@ -97,7 +194,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
           </div>
           <div className="peek-header-actions">
             {(onPrev || onNext) && (
-              <div className="peek-nav" role="group" aria-label="Navigate issues">
+              <div className="peek-nav" role="group" aria-label={t("peek.navigate", "Navigate issues")}>
                 <button
                   type="button"
                   className="peek-nav-btn"
@@ -125,7 +222,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
                 type="button"
                 className="secondary-button peek-fullpage-btn"
                 onClick={() => onOpenFullPage(issue)}
-                title={t("peek.fullPage", "Open full page")}
+                title={t("peek.fullPageHint", "Open full page")}
               >
                 ↗ {t("peek.fullPage", "Full page")}
               </button>
@@ -141,7 +238,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
           </div>
         </div>
 
-        <div className="peek-body">
+        <div id="issue-quick-peek-body" className="peek-body">
           {loading && (
             <div className="peek-loading">
               <span className="peek-spinner" />
@@ -273,7 +370,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
             </>
           )}
         </div>
-      </ModalDialog>
+      </IssueQuickPeekPanel>
     </>
   );
 }

@@ -448,6 +448,26 @@
     "due": "Due: {date}",
     "noDesc": "No description."
   },
+  "peek": {
+    "title": "Issue quick peek",
+    "navigate": "Navigate issues",
+    "previous": "Previous issue",
+    "previousHint": "Previous (k / ↑)",
+    "next": "Next issue",
+    "nextHint": "Next (j / ↓)",
+    "fullPage": "Full page",
+    "fullPageHint": "Open full page",
+    "notFound": "Issue not found",
+    "loadFailed": "Failed to load issue",
+    "recentComments": "Recent comments",
+    "githubLinks": "GitHub links",
+    "viewInRedmine": "View in Redmine",
+    "overdue": "Overdue {days}d",
+    "dueToday": "Due today",
+    "dueIn": "Due in {days}d",
+    "resizePanel": "Resize ticket panel",
+    "resizeHint": "Drag to resize, double-click to reset"
+  },
   "drawer": {
     "noProject": "No Project",
     "noPriority": "No Priority",

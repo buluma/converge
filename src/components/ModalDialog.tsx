@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 interface ModalDialogProps {
   open: boolean;
@@ -9,12 +9,13 @@ interface ModalDialogProps {
   children: ReactNode;
   backdropClassName: string;
   dialogClassName: string;
+  dialogStyle?: CSSProperties;
   initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])";
 
-export function ModalDialog({ open, onClose, labelledBy, children, backdropClassName, dialogClassName, initialFocusRef }: ModalDialogProps) {
+export function ModalDialog({ open, onClose, labelledBy, children, backdropClassName, dialogClassName, dialogStyle, initialFocusRef }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -72,6 +73,7 @@ export function ModalDialog({ open, onClose, labelledBy, children, backdropClass
       <div
         ref={dialogRef}
         className={dialogClassName}
+        style={dialogStyle}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
