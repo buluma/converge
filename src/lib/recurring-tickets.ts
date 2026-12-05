@@ -1,7 +1,7 @@
 import type { RecurringTicketSeries, RecurringTicketInstance } from "@/src/generated/prisma/client";
 import { prisma } from "@/src/lib/db";
 import { logEvent } from "@/src/lib/log";
-import { RedmineClient } from "@/src/lib/redmine";
+import { RedmineClient, redmineErrorDetail } from "@/src/lib/redmine";
 import { applyTimeEntries } from "@/src/lib/correlation";
 import { recordIssueActivityEvent, recomputeIssueActivityIndex } from "@/src/lib/activity-index";
 
@@ -420,7 +420,7 @@ export async function closeInstance(instance: RecurringTicketInstance, client: R
     });
     return;
   } catch (closeError) {
-    const closeMessage = closeError instanceof Error ? closeError.message : String(closeError);
+    const closeMessage = redmineErrorDetail(closeError);
 
     // Only the ticket's Redmine author can Close it — fall back to Resolved
     // so the ticket doesn't sit open forever. The DB write happens AFTER this
@@ -453,7 +453,7 @@ export async function closeInstance(instance: RecurringTicketInstance, client: R
         },
       });
     } catch (resolveError) {
-      const resolveMessage = resolveError instanceof Error ? resolveError.message : String(resolveError);
+      const resolveMessage = redmineErrorDetail(resolveError);
       await prisma.recurringTicketInstance.update({
         where: { id: instance.id },
         data: {
@@ -526,7 +526,7 @@ export async function runRecurringTicketsTick(
         closeAttempts: updated?.closeAttempts ?? instance.closeAttempts,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redmineErrorDetail(error);
       logEvent("recurring_tickets.close_failed", { instanceId: instance.id, error: message }, "error");
       result.closeFailures.push({ instanceId: instance.id, error: message });
     }
@@ -544,7 +544,7 @@ export async function runRecurringTicketsTick(
         redmineIssueId: instance.redmineIssueId,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redmineErrorDetail(error);
       logEvent("recurring_tickets.create_failed", { seriesKey: series.key, periodKey, error: message }, "error");
       result.createFailures.push({ seriesKey: series.key, periodKey, error: message });
     }
