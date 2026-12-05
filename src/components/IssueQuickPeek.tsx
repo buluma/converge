@@ -1,11 +1,126 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
 import { MarkdownBlock } from "@/src/components/MarkdownBlock";
 import { ModalDialog } from "@/src/components/ModalDialog";
 import { useI18n } from "@/src/components/I18nProvider";
 import { redmineIssueUrl, issueDisplayId, dueInDays } from "@/src/lib/issue-utils";
 import type { Issue } from "@/src/types/dashboard";
+
+const PANEL_WIDTH_KEY = "converge.issueQuickPeek.width";
+const DEFAULT_PANEL_WIDTH = 560;
+const MIN_PANEL_WIDTH = 360;
+const MOBILE_VIEWPORT_WIDTH = 640;
+const MIN_BACKDROP_WIDTH = 48;
+const KEYBOARD_RESIZE_STEP = 24;
+
+function subscribeToViewport(onResize: () => void) {
+  window.addEventListener("resize", onResize);
+  return () => window.removeEventListener("resize", onResize);
+}
+
+function IssueQuickPeekPanel({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const { t } = useI18n();
+  const viewportWidth = useSyncExternalStore(subscribeToViewport, () => window.innerWidth, () => 0);
+  const [preferredWidth, setPreferredWidth] = useState(DEFAULT_PANEL_WIDTH);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedWidth = Number(window.localStorage.getItem(PANEL_WIDTH_KEY));
+      if (Number.isFinite(savedWidth) && savedWidth >= MIN_PANEL_WIDTH) {
+        // Restore the browser preference after hydration.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setPreferredWidth(savedWidth);
+      }
+    } catch {
+      // Resizing still works when browser storage is unavailable.
+    }
+  }, []);
+
+  const canResize = viewportWidth > MOBILE_VIEWPORT_WIDTH;
+  const maxWidth = viewportWidth - MIN_BACKDROP_WIDTH;
+  const clampWidth = (width: number) => Math.max(MIN_PANEL_WIDTH, Math.min(maxWidth, width));
+  const width = clampWidth(dragWidth ?? preferredWidth);
+
+  function saveWidth(nextWidth: number) {
+    setPreferredWidth(nextWidth);
+    try {
+      window.localStorage.setItem(PANEL_WIDTH_KEY, String(nextWidth));
+    } catch {
+      // The new width can still be used while the panel is open.
+    }
+  }
+
+  function getDragWidth(event: PointerEvent<HTMLDivElement>) {
+    const currentDrag = drag.current;
+    if (!canResize || currentDrag?.pointerId !== event.pointerId) return null;
+    return clampWidth(currentDrag.startWidth + currentDrag.startX - event.clientX);
+  }
+
+  function cancelResize(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current?.pointerId !== event.pointerId) return;
+    drag.current = null;
+    setDragWidth(null);
+  }
+
+  return (
+    <ModalDialog
+      open
+      onClose={onClose}
+      labelledBy="issue-quick-peek-title"
+      backdropClassName="peek-backdrop"
+      dialogClassName="peek-panel"
+      dialogStyle={viewportWidth ? { width: canResize ? width : "100%" } : undefined}
+    >
+      {children}
+      <div
+        className="peek-resize-handle"
+        role="separator"
+        hidden={!canResize}
+        tabIndex={canResize ? 0 : -1}
+        aria-label={t("peek.resizePanel", "Resize ticket panel")}
+        aria-controls="issue-quick-peek-body"
+        aria-orientation="vertical"
+        aria-valuemin={MIN_PANEL_WIDTH}
+        aria-valuemax={maxWidth}
+        aria-valuenow={width}
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
+        }}
+        onPointerMove={(event) => {
+          const nextWidth = getDragWidth(event);
+          if (nextWidth !== null) setDragWidth(nextWidth);
+        }}
+        onPointerUp={(event) => {
+          const nextWidth = getDragWidth(event);
+          if (nextWidth !== null && nextWidth !== drag.current?.startWidth) saveWidth(nextWidth);
+          cancelResize(event);
+        }}
+        onPointerCancel={cancelResize}
+        onLostPointerCapture={cancelResize}
+        onKeyDown={(event) => {
+          let nextWidth: number;
+          switch (event.key) {
+            case "ArrowLeft": nextWidth = width + KEYBOARD_RESIZE_STEP; break;
+            case "ArrowRight": nextWidth = width - KEYBOARD_RESIZE_STEP; break;
+            case "Home": nextWidth = MIN_PANEL_WIDTH; break;
+            case "End": nextWidth = maxWidth; break;
+            default: return;
+          }
+          event.preventDefault();
+          nextWidth = clampWidth(nextWidth);
+          if (nextWidth !== width) saveWidth(nextWidth);
+        }}
+      />
+    </ModalDialog>
+  );
+}
 
 type Props = {
   issueId: number | null;
@@ -78,13 +193,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
 
   return (
     <>
-      <ModalDialog
-        open
-        onClose={onClose}
-        labelledBy="issue-quick-peek-title"
-        backdropClassName="peek-backdrop"
-        dialogClassName="peek-panel"
-      >
+      <IssueQuickPeekPanel onClose={onClose}>
         <div className="peek-header">
           <span id="issue-quick-peek-title" className="sr-only">Issue quick peek</span>
           <div className="peek-header-meta">
@@ -141,7 +250,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
           </div>
         </div>
 
-        <div className="peek-body">
+        <div id="issue-quick-peek-body" className="peek-body">
           {loading && (
             <div className="peek-loading">
               <span className="peek-spinner" />
@@ -273,7 +382,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
             </>
           )}
         </div>
-      </ModalDialog>
+      </IssueQuickPeekPanel>
     </>
   );
 }
