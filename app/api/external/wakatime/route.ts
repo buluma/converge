@@ -1,15 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/src/lib/db";
 import { syncWakaTimeSummaries, queryWakaTimeHistory } from "@/src/lib/wakatime-sync";
-import { requireExternalApiKey } from "@/src/lib/external-auth";
+import { requireExternalUser } from "@/src/lib/external-auth";
 import { isRateLimited } from "@/src/lib/rate-limit";
 import { trackFailure } from "@/src/lib/telemetry";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalUser(request, "wakatime:read");
+  if (auth instanceof NextResponse) return auth;
 
   const { searchParams } = request.nextUrl;
   const start = searchParams.get("start") ?? undefined;
@@ -17,8 +16,7 @@ export async function GET(request: NextRequest) {
   const project = searchParams.get("project") ?? undefined;
 
   try {
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    const user = auth.user;
 
     const data = await queryWakaTimeHistory(user.id, { start, end, project });
     return NextResponse.json({ data, count: data.length });
@@ -29,8 +27,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalUser(request, "wakatime:sync");
+  if (auth instanceof NextResponse) return auth;
 
   const apiKey = process.env.WAKATIME_API_KEY;
   if (!apiKey) {
@@ -47,8 +45,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    const user = auth.user;
 
     const body = await request.json().catch(() => ({}));
     const days = typeof body.days === "number" ? Math.min(body.days, 365) : 14;

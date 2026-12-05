@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
 import type { Prisma, Issue } from "@/src/generated/prisma/client";
-import {
-  getExternalApiKey,
-  requireExternalApiKey,
-  validateExternalApiKey,
-} from "@/src/lib/external-auth";
+import { getExternalApiKey, requireExternalUser } from "@/src/lib/external-auth";
 import { trackFailure } from "@/src/lib/telemetry";
 import { z } from "zod";
 
@@ -44,9 +40,9 @@ const createExternalTicketSchema = z
 //   - assignee: filter by assignee name
 //   - limit: max results (default 20, max 100)
 //
-// Reads require a valid external API key or an authenticated session. Search
-// also accepts AI_SUMMARY_API_KEY for integrations that use that credential.
-// For direct queries, requires API key in header: X-API-Key
+// Reads require an external API key with tickets:read in the X-API-Key header, which sees only the tickets of the user
+// it acts for, or an authenticated session, which sees its own. Search also accepts AI_SUMMARY_API_KEY for integrations
+// that use that credential.
 
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
@@ -60,7 +56,7 @@ export async function GET(request: NextRequest) {
   const offset = parseInt(searchParams.get("offset") || "0");
 
   const apiKey = getExternalApiKey(request);
-  let sessionUserId: string | null = null;
+  let ownerUserId: string | null = null;
 
   const aiKey = process.env.AI_SUMMARY_API_KEY;
   const isValidAiSearchKey = Boolean(
@@ -69,9 +65,11 @@ export async function GET(request: NextRequest) {
 
   if (apiKey) {
     // Fail closed even when AI_SUMMARY_API_KEY is unset or still a placeholder.
-    // Keep the documented external API key valid for search as well.
-    if (!isValidAiSearchKey && !validateExternalApiKey(apiKey)) {
-      return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
+    // An external API key reads only the tickets of the user it acts for (CON-68).
+    if (!isValidAiSearchKey) {
+      const auth = await requireExternalUser(request, "tickets:read");
+      if (auth instanceof NextResponse) return auth;
+      ownerUserId = auth.user.id;
     }
   } else {
     // Allow session-based access if logged in
@@ -81,7 +79,7 @@ export async function GET(request: NextRequest) {
       if (!userId) {
         return NextResponse.json({ error: "API key required" }, { status: 401 });
       }
-      sessionUserId = userId;
+      ownerUserId = userId;
     } catch {
       return NextResponse.json({ error: "API key required" }, { status: 401 });
     }
@@ -93,7 +91,7 @@ export async function GET(request: NextRequest) {
       const issue = await prisma.issue.findFirst({
         where: {
           redmineIssueId: parseInt(redmineId),
-          ...(sessionUserId ? { userId: sessionUserId } : {}),
+          ...(ownerUserId ? { userId: ownerUserId } : {}),
         },
       });
 
@@ -112,7 +110,7 @@ export async function GET(request: NextRequest) {
       // Use full-text search
       const issues = await prisma.issue.findMany({
         where: {
-          ...(sessionUserId ? { userId: sessionUserId } : {}),
+          ...(ownerUserId ? { userId: ownerUserId } : {}),
           OR: [
             { subject: { contains: search } },
             { description: { contains: search } },
@@ -128,7 +126,7 @@ export async function GET(request: NextRequest) {
 
       const total = await prisma.issue.count({
         where: {
-          ...(sessionUserId ? { userId: sessionUserId } : {}),
+          ...(ownerUserId ? { userId: ownerUserId } : {}),
           OR: [
             { subject: { contains: search } },
             { description: { contains: search } },
@@ -146,7 +144,7 @@ export async function GET(request: NextRequest) {
 
     // Regular list with filters
     const where: Prisma.IssueWhereInput = {};
-    if (sessionUserId) where.userId = sessionUserId;
+    if (ownerUserId) where.userId = ownerUserId;
     
     if (status) {
       where.statusName = { equals: status };
@@ -181,8 +179,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalUser(request, "tickets:create");
+  if (auth instanceof NextResponse) return auth;
 
   try {
     const body = await request.json().catch(() => ({}));
@@ -207,11 +205,8 @@ export async function POST(request: NextRequest) {
     }
     const data = parsed.data;
 
-    // Single-user app — same "the one user" resolution as
-    // app/api/external/correlation/route.ts, no per-request session to
-    // scope by.
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    // The ticket belongs to the user the key acts for (CON-68).
+    const user = auth.user;
 
     const maxNumber = await prisma.issue.aggregate({
       where: { userId: user.id, source: "local" },

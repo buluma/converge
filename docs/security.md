@@ -95,11 +95,7 @@ The application sets the following headers:
 
 ## External API (n8n/Zapier)
 
-The `/api/external/tickets` endpoint requires authentication:
-
-- **Header**: `X-API-Key: {key}`
-- **Query**: `?api_key={key}`
-- **Keys**: Configured via `EXTERNAL_API_KEYS` environment variable (comma-separated)
+Every `/api/external/*` route and `/api/slack/notify` require a key from `EXTERNAL_API_CLIENTS` in the `X-API-Key` header (never the query string). Each key belongs to a named client with a list of scopes and one target user (Redmine server plus Redmine user id): a key can only perform its scopes, only on that user's data, and Redmine writes also require the user's Redmine connection to be on that server. See [external-api.md](external-api.md#authentication) for the format and key rotation.
 
 ## Security Checklist
 
@@ -118,7 +114,7 @@ Key security-related environment variables:
 | -------------------- | ---------------------------------- |
 | `SESSION_SECRET`     | HMAC signing key for sessions      |
 | `APP_ENCRYPTION_KEY` | AES encryption for credentials     |
-| `EXTERNAL_API_KEYS`  | API keys for external integrations |
+| `EXTERNAL_API_CLIENTS` | Scoped API keys for external integrations |
 | `DIRECT_URL`         | Database connection (production)   |
 
 ## Reporting Security Issues

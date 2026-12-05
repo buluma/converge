@@ -2,11 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
 import { Prisma } from "@/src/generated/prisma/client";
 import { requireRedmineClientForUser } from "@/src/lib/auth";
-import {
-  getExternalApiKey,
-  requireExternalApiKey,
-  validateExternalApiKey,
-} from "@/src/lib/external-auth";
+import { getExternalApiKey, requireExternalUser, sameRedmineServer } from "@/src/lib/external-auth";
 import { syncSingleIssue } from "@/src/lib/sync";
 import { trackFailure, trackInfo } from "@/src/lib/telemetry";
 import { getRedmineCatalogScopeForUser, redmineCatalogScope } from "@/src/lib/redmine-scope";
@@ -18,8 +14,8 @@ export const runtime = "nodejs";
 // Path params:
 //   - id: local ID (cuid) or Redmine issue ID (number)
 //
-// Query params:
-//   - api_key: API key for authentication
+// Auth: an external API key with tickets:read in the X-API-Key header (sees the tickets of the user it acts for), or
+// a session (sees its own).
 
 export async function GET(
   request: NextRequest,
@@ -27,13 +23,13 @@ export async function GET(
 ) {
   const { id } = await params;
   const apiKey = getExternalApiKey(request);
-  let sessionUserId: string | null = null;
+  let ownerUserId: string | null = null;
 
   // Require a valid API key, or fall back to a logged-in session
   if (apiKey) {
-    if (!validateExternalApiKey(apiKey)) {
-      return NextResponse.json({ error: "Valid API key required" }, { status: 401 });
-    }
+    const auth = await requireExternalUser(request, "tickets:read");
+    if (auth instanceof NextResponse) return auth;
+    ownerUserId = auth.user.id;
   } else {
     try {
       const { getSessionUserId } = await import("@/src/lib/session");
@@ -41,7 +37,7 @@ export async function GET(
       if (!userId) {
         return NextResponse.json({ error: "API key required" }, { status: 401 });
       }
-      sessionUserId = userId;
+      ownerUserId = userId;
     } catch {
       return NextResponse.json({ error: "API key required" }, { status: 401 });
     }
@@ -52,7 +48,7 @@ export async function GET(
     const localMatch = id.match(/^[Ll]-?(\d+)$/);
     const issue = await prisma.issue.findFirst({
       where: {
-        ...(sessionUserId ? { userId: sessionUserId } : {}),
+        ...(ownerUserId ? { userId: ownerUserId } : {}),
         OR: [
           { id: id },
           ...(id.match(/^\d+$/) ? [{ redmineIssueId: parseInt(id) }] : []),
@@ -188,8 +184,8 @@ export async function PATCH(
 ) {
   const { id } = await params;
 
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalUser(request, "tickets:update");
+  if (auth instanceof NextResponse) return auth;
 
   let body: Record<string, unknown>;
   try {
@@ -201,8 +197,10 @@ export async function PATCH(
   const redmineId = id.match(/^\d+$/) ? parseInt(id) : null;
   const localMatch = id.match(/^[Ll]-?(\d+)$/);
   try {
+    // CON-68: a key updates only the tickets of the user it acts for; anyone else's ticket is "not found".
     const issue = await prisma.issue.findFirst({
       where: {
+        userId: auth.user.id,
         OR: [
           { id: id },
           ...(redmineId ? [{ redmineIssueId: redmineId }] : []),
@@ -225,12 +223,12 @@ export async function PATCH(
       return NextResponse.json({ error: "Ticket not found" }, { status: 404 });
     }
 
-    const user = await prisma.user.findUnique({ where: { id: issue.userId } });
-    if (!user) {
-      return NextResponse.json({ error: "No user for this ticket" }, { status: 503 });
-    }
-
+    const user = auth.user;
     const { cred, client } = await requireRedmineClientForUser(user.id);
+    // The write goes out with the user's stored key, so the ticket, that key and the API key must all name one server.
+    if (!sameRedmineServer(cred.baseUrl, auth.client.redmineBaseUrl) || !sameRedmineServer(issue.redmineBaseUrl, cred.baseUrl)) {
+      return NextResponse.json({ error: "This ticket is not on the Redmine server this API key is for" }, { status: 403 });
+    }
     const catalogScope = redmineCatalogScope(user.id, cred.baseUrl);
 
     const updates: Record<string, unknown> = {};

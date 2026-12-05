@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
+import { boundUser, externalClientsEnv, testApiKey, TEST_REDMINE_SERVER } from "@/src/lib/__tests__/external-api-clients";
 
 // ── shared mocks ──────────────────────────────────────────────────
 
@@ -11,7 +12,8 @@ const mockSsrCount = vi.fn();
 const mockSsrGroupBy = vi.fn();
 const mockSsrFindMany = vi.fn();
 const mockSsrFindFirst = vi.fn();
-const mockUserFindFirst = vi.fn();
+const mockUserFindUnique = vi.fn();
+const mockRequireRedmineClientForUser = vi.fn();
 const mockSyncJobFindFirst = vi.fn();
 const mockSyncJobFindUnique = vi.fn();
 const mockSyncStateFindUnique = vi.fn();
@@ -31,13 +33,14 @@ vi.mock("@/src/lib/db", () => ({
       findMany: mockSsrFindMany,
       findFirst: mockSsrFindFirst,
     },
-    user: { findFirst: mockUserFindFirst },
+    user: { findUnique: mockUserFindUnique },
     syncJob: { findFirst: mockSyncJobFindFirst, findUnique: mockSyncJobFindUnique },
     syncState: { findUnique: mockSyncStateFindUnique },
   },
 }));
 
 vi.mock("@/src/lib/sync", () => ({ runSyncJob: mockRunSyncJob }));
+vi.mock("@/src/lib/auth", () => ({ requireRedmineClientForUser: mockRequireRedmineClientForUser }));
 vi.mock("@/src/lib/telemetry", () => ({
   trackFailure: vi.fn(),
   trackInfo: vi.fn(),
@@ -46,10 +49,16 @@ vi.mock("@/src/lib/telemetry", () => ({
 
 // ── helpers ───────────────────────────────────────────────────────
 
-function withKey(url: string, opts: RequestInit = {}): NextRequest {
+// One client per job: "ops" may read logs and sync status and run the sync; "reader" may only read tickets.
+const CLIENTS = externalClientsEnv([
+  { name: "ops", scopes: ["logs:read", "sync:read", "sync:run"] },
+  { name: "reader", scopes: ["tickets:read"] },
+]);
+
+function withKey(url: string, opts: RequestInit = {}, key = testApiKey("ops")): NextRequest {
   return new Request(url, {
     ...opts,
-    headers: { "x-api-key": "test-key", ...(opts.headers as Record<string, string> || {}) },
+    headers: { "x-api-key": key, ...(opts.headers as Record<string, string> || {}) },
   }) as unknown as NextRequest;
 }
 
@@ -58,7 +67,7 @@ function withKey(url: string, opts: RequestInit = {}): NextRequest {
 describe("GET /api/external/logs/digest", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("EXTERNAL_API_KEYS", "test-key");
+    vi.stubEnv("EXTERNAL_API_CLIENTS", CLIENTS);
 
     mockMbuLogCount.mockResolvedValue(127);
     mockMbuLogGroupBy.mockResolvedValue([
@@ -99,6 +108,13 @@ describe("GET /api/external/logs/digest", () => {
       headers: { "x-api-key": "wrong-key" },
     }) as unknown as NextRequest);
     expect(resp.status).toBe(401);
+  });
+
+  it("returns 403 for a key without logs:read", async () => {
+    const { GET } = await import("@/app/api/external/logs/route");
+    const resp = await GET(withKey("http://localhost/api/external/logs/digest", {}, testApiKey("reader")));
+    expect(resp.status).toBe(403);
+    expect(mockMbuLogCount).not.toHaveBeenCalled();
   });
 
   it("returns digest with counts by level and status", async () => {
@@ -151,9 +167,9 @@ describe("GET /api/external/logs/digest", () => {
 describe("GET /api/external/sync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("EXTERNAL_API_KEYS", "test-key");
+    vi.stubEnv("EXTERNAL_API_CLIENTS", CLIENTS);
 
-    mockUserFindFirst.mockResolvedValue({ id: "u1", createdAt: new Date() });
+    mockUserFindUnique.mockResolvedValue(boundUser());
     mockSyncJobFindFirst.mockResolvedValue({
       id: "job-1",
       jobType: "full_manual",
@@ -184,6 +200,7 @@ describe("GET /api/external/sync", () => {
     expect(resp.status).toBe(200);
 
     const body = await resp.json();
+    expect(mockSyncJobFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "u1" } }));
     expect(body.latest_job.id).toBe("job-1");
     expect(body.latest_job.status).toBe("success");
     expect(body.latest_job.duration_ms).toBe(30000);
@@ -207,9 +224,10 @@ describe("GET /api/external/sync", () => {
 describe("POST /api/external/sync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("EXTERNAL_API_KEYS", "test-key");
+    vi.stubEnv("EXTERNAL_API_CLIENTS", CLIENTS);
 
-    mockUserFindFirst.mockResolvedValue({ id: "u1", createdAt: new Date() });
+    mockUserFindUnique.mockResolvedValue(boundUser());
+    mockRequireRedmineClientForUser.mockResolvedValue({ cred: { baseUrl: TEST_REDMINE_SERVER }, client: {} });
     mockRunSyncJob.mockResolvedValue({ jobId: "new-job-1" });
     mockSyncJobFindUnique.mockResolvedValue({
       id: "new-job-1",
@@ -240,11 +258,28 @@ describe("POST /api/external/sync", () => {
     expect(mockRunSyncJob).toHaveBeenCalledWith("u1", "full_manual");
   });
 
-  it("returns 503 when no users exist", async () => {
-    mockUserFindFirst.mockResolvedValue(null);
+  it("returns 503 when the key's target user is not bound", async () => {
+    mockUserFindUnique.mockResolvedValue(null);
 
     const { POST } = await import("@/app/api/external/sync/route");
     const resp = await POST(withKey("http://localhost/api/external/sync", { method: "POST" }));
     expect(resp.status).toBe(503);
+    expect(mockRunSyncJob).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a key without sync:run", async () => {
+    const { POST } = await import("@/app/api/external/sync/route");
+    const resp = await POST(withKey("http://localhost/api/external/sync", { method: "POST" }, testApiKey("reader")));
+    expect(resp.status).toBe(403);
+    expect(mockRunSyncJob).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when the user's Redmine credential is on another server", async () => {
+    mockRequireRedmineClientForUser.mockResolvedValue({ cred: { baseUrl: "https://other-redmine.example.com" }, client: {} });
+
+    const { POST } = await import("@/app/api/external/sync/route");
+    const resp = await POST(withKey("http://localhost/api/external/sync", { method: "POST" }));
+    expect(resp.status).toBe(403);
+    expect(mockRunSyncJob).not.toHaveBeenCalled();
   });
 });

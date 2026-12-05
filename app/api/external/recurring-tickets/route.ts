@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/src/lib/db";
 import { env } from "@/src/lib/env";
-import { requireExternalApiKey } from "@/src/lib/external-auth";
-import { requireRedmineClientForUser } from "@/src/lib/auth";
+import { requireExternalRedmine, requireExternalUser } from "@/src/lib/external-auth";
 import { acquireLeaderLock } from "@/src/lib/leader-lock";
 import { trackFailure } from "@/src/lib/telemetry";
 import {
@@ -21,12 +19,11 @@ const LOCK_NAME = "recurring-tickets";
 // GET: dry preview — what the next POST would create/close, computed purely
 // from local data. Never calls Redmine, never writes.
 export async function GET(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalUser(request, "recurring-tickets:read");
+  if (auth instanceof NextResponse) return auth;
 
   try {
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    const user = auth.user;
 
     const today = new Date();
     const dueSeries = await getDueSeriesForCreate(user.id, today);
@@ -69,12 +66,11 @@ export async function GET(request: NextRequest) {
 // A consequential Redmine mutation, so it's gated by a leader lock rather
 // than the in-process poller (see design doc SHA-44).
 export async function POST(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalRedmine(request, "recurring-tickets:run");
+  if (auth instanceof NextResponse) return auth;
 
   try {
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    const user = auth.user;
 
     const ownerId = randomUUID();
     const isLeader = await acquireLeaderLock(LOCK_NAME, ownerId, env.recurringTicketsLockTtlMs);
@@ -82,7 +78,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ locked: true, message: "Another recurring-tickets tick is already running" }, { status: 200 });
     }
 
-    const { client } = await requireRedmineClientForUser(user.id);
+    const client = auth.redmine;
     const result = await runRecurringTicketsTick(user.id, client);
 
     return NextResponse.json({ locked: false, ...result });

@@ -1,21 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
-import { requireExternalApiKey } from "@/src/lib/external-auth";
+import { requireExternalScope } from "@/src/lib/external-auth";
 import { trackFailure } from "@/src/lib/telemetry";
 
 export const runtime = "nodejs";
 
 // GET /api/external/logs/digest
 // Returns mbu_logs and server_side_rules_log counts, recent errors, last ingested.
-// Requires: X-API-Key header matching EXTERNAL_API_KEYS env var.
+// Requires an EXTERNAL_API_CLIENTS key with logs:read in the X-API-Key header.
 //
 // Query params:
 //   - env: filter by environment (default: all)
 //   - errorLimit: max error records returned (default 5, max 20)
 
 export async function GET(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = requireExternalScope(request, "logs:read");
+  if (auth instanceof NextResponse) return auth;
 
   // request.nextUrl is always present on a real Next.js NextRequest, but
   // tests construct a plain Request and cast it — fall back to parsing
