@@ -3,7 +3,8 @@
 import { isLocalOnlyIssue } from "@/src/lib/issue-shape";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { OpsViewContext } from "@/src/components/OpsViewContext";
 import { useI18n } from "@/src/components/I18nProvider";
 import { AiIssueActions } from "@/src/components/ai/AiIssueActions";
 import { ChatFab } from "@/src/components/ai/ChatFab";
@@ -217,6 +218,7 @@ export default function IssueDetailPage() {
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const { performAction, isBusy: commentBusy } = useOfflineAction();
   const { t, locale } = useI18n();
+  const canViewOps = useContext(OpsViewContext);
 
   const {
     issue,
@@ -379,7 +381,7 @@ export default function IssueDetailPage() {
           <h1>{t("common.error")}</h1>
           <p className="muted">{error ?? t("issues.errors.notFound")}</p>
           <div className="row-actions">
-            <Link href="/heimdall" className="primary-link">{t("issues.backToDashboard")}</Link>
+            <Link href={canViewOps ? "/heimdall" : "/"} className="primary-link">{t("issues.backToDashboard")}</Link>
           </div>
         </section>
       </main>

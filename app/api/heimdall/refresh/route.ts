@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/src/lib/db';
 import { getAuthenticatedUserId } from '@/src/lib/auth';
+import { hasPermission } from '@/src/lib/rbac';
 import { env } from '@/src/lib/env';
 import { getStreamlinePortals, importStreamlineLogsFromAPI, type ImportResult } from '@/src/lib/streamline-import';
 
@@ -20,6 +21,10 @@ export async function POST() {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (!(await hasPermission(userId, 'sync:trigger'))) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
     }
 
     // Fetch directly from each Streamline portal's API and import
