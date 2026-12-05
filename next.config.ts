@@ -29,7 +29,7 @@ const nextConfig: NextConfig = {
             key: "Document-Policy",
             value: "js-profiling",
           },
-          ...securityHeaders(process.env.NEXT_PUBLIC_SENTRY_DSN),
+          ...securityHeaders(),
         ],
       },
       {
