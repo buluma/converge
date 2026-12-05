@@ -32,6 +32,10 @@ const nextConfig: NextConfig = {
           ...securityHeaders(process.env.NEXT_PUBLIC_SENTRY_DSN),
         ],
       },
+      {
+        source: "/api/:path*",
+        headers: [{ key: "Cache-Control", value: "private, no-store" }],
+      },
     ];
   },
 };
