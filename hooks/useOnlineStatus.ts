@@ -27,6 +27,8 @@ export function useOnlineStatus(): boolean {
       timeout = setTimeout(() => request.abort(), 5000);
       try {
         const res = await fetch("/api/health", { signal: request.signal });
+        // Only the status matters. An unread no-store body keeps the request open until it is garbage-collected.
+        void res.body?.cancel().catch(() => {});
         if (!disposed && controller === request && !request.signal.aborted) setPingOnline(res.ok);
       } catch {
         if (!disposed && controller === request) setPingOnline(false);

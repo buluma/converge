@@ -18,3 +18,9 @@ it('does not let a late ping override an offline event and recovers online', asy
   const signal = fetcher.mock.calls.at(-1)![1].signal;
   unmount(); expect(signal.aborted).toBe(true);
 });
+it('discards the health body so a no-store response does not stay open', async () => {
+  const cancel = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: { cancel } }));
+  renderHook(() => useOnlineStatus());
+  await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+});

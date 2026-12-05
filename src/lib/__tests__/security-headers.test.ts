@@ -1,9 +1,29 @@
 import { describe, expect, it } from "vitest";
+import nextConfig from "@/next.config";
 import { cspReportUri, securityHeaders } from "@/src/lib/security-headers";
 
 function header(headers: { key: string; value: string }[], key: string) {
   return headers.find((h) => h.key.toLowerCase() === key.toLowerCase())?.value;
 }
+
+describe("Next.js response headers", () => {
+  it("disables caching only for API routes and keeps security headers on all routes", async () => {
+    const rules = await nextConfig.headers?.();
+
+    expect(rules).toContainEqual({
+      source: "/api/:path*",
+      headers: expect.arrayContaining([{ key: "Cache-Control", value: "private, no-store" }]),
+    });
+    expect(rules).toContainEqual({
+      source: "/:path*",
+      headers: expect.arrayContaining(securityHeaders(process.env.NEXT_PUBLIC_SENTRY_DSN)),
+    });
+    for (const rule of rules ?? []) {
+      if (rule.source === "/api/:path*") continue;
+      expect(header(rule.headers, "Cache-Control")).toBeUndefined();
+    }
+  });
+});
 
 describe("securityHeaders", () => {
   it("sets nosniff, same-origin framing and a referrer policy", () => {
