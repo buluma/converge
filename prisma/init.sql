@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS "User" (
   "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" DATETIME NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS "User_emailOrUsername_key" ON "User"("emailOrUsername");
+-- CON-59: logins are not unique across Redmine servers; prisma db push adds the (redmineBaseUrl, redmineUserId) key.
 
 CREATE TABLE IF NOT EXISTS "UserRedmineCredential" (
   "userId" TEXT NOT NULL PRIMARY KEY,
