@@ -6,9 +6,9 @@ This project supports local production-style runs with Docker and Docker Compose
 
 - Docker Desktop (or Docker Engine + Compose plugin)
 - A `.env` file in the repo root (`cp .env.example .env`) with a 32-byte base64
-  `APP_ENCRYPTION_KEY` and a random `SESSION_SECRET`. Leave `REDMINE_BASE_URL`
-  and `REDMINE_API_KEY` unset until you have valid credentials so the health
-  endpoint skips the optional Redmine probe.
+  `APP_ENCRYPTION_KEY` and a random `SESSION_SECRET` of at least 32 characters.
+  Leave `REDMINE_BASE_URL` and `REDMINE_API_KEY` unset until you have valid
+  credentials so the health endpoint skips the optional Redmine probe.
 - To sign in the first time with the `.env` Redmine account ("Use .env
   Configuration"), also set a random `SETUP_TOKEN` and enter it on the login
   screen. Production refuses that bootstrap without one. Once an account

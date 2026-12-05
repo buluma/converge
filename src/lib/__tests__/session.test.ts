@@ -11,4 +11,12 @@ describe("session tokens", () => {
   it("rejects malformed token", () => {
     expect(verifySessionToken("bad.token")).toBeNull();
   });
+
+  it("rejects tampered signatures of the same or a different length", () => {
+    const token = createSessionToken("user_123");
+    const replacement = token.endsWith("A") ? "B" : "A";
+
+    expect(verifySessionToken(token.slice(0, -1) + replacement)).toBeNull();
+    expect(verifySessionToken(token + "A")).toBeNull();
+  });
 });

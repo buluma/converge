@@ -53,11 +53,16 @@ function syncIssueScopeFromEnv(): "assigned" | "open" | "all" {
 }
 
 const isProduction = process.env.NODE_ENV === "production";
+const sessionSecret = process.env.SESSION_SECRET!;
+
+if (isProduction && (sessionSecret.length < 32 || sessionSecret.startsWith("replace-with-"))) {
+  throw new Error("SESSION_SECRET must be a non-placeholder value of at least 32 characters in production");
+}
 
 export const env = {
   databaseUrl: process.env.DATABASE_URL!,
   encryptionKey: process.env.APP_ENCRYPTION_KEY!,
-  sessionSecret: process.env.SESSION_SECRET!,
+  sessionSecret,
   pollIntervalMs: numberFromEnv("POLL_INTERVAL_MS", 300000),
   leaderLockTtlMs: numberFromEnv("LEADER_LOCK_TTL_MS", 90000),
   syncJobStaleMs: numberFromEnv("SYNC_JOB_STALE_MS", 10 * 60 * 1000),
