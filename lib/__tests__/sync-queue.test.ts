@@ -223,6 +223,37 @@ describe("processSyncQueue", () => {
     expect(rows.size).toBe(0);
   });
 
+  it.each([
+    ["update_status", { statusId: 5 }, 502, {}],
+    ["assign", { userId: 2 }, 504, {}],
+    ["update_status", { statusId: 5 }, 502, { "x-converge-offline-replay-unsent": "true" }],
+    ["assign", { userId: 2 }, 429, { "x-converge-offline-replay-unsent": "true" }],
+  ] as const)("retains %s (%j) after repeated HTTP %i responses", async (type, payload, status, headers) => {
+    await queueItem(type, payload);
+    const { processSyncQueue } = await import("@/lib/sync-queue");
+    fetchMock.mockImplementation(async () => new Response(null, { status, headers }));
+
+    for (let attempt = 0; attempt < 4; attempt++) await processSyncQueue();
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(rows.get(1)).toMatchObject({ retries: 0 });
+
+    fetchMock.mockResolvedValueOnce(ok());
+    expect(await processSyncQueue()).toEqual({ synced: 1, failed: 0 });
+    expect(rows.size).toBe(0);
+  });
+
+  it("removes a repeatedly rejected status update", async () => {
+    await queueItem("update_status", { statusId: 5 });
+    const { processSyncQueue } = await import("@/lib/sync-queue");
+    fetchMock.mockImplementation(async () => new Response(null, { status: 422 }));
+
+    for (let attempt = 0; attempt < 4; attempt++) await processSyncQueue();
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(rows.size).toBe(0);
+  });
+
   it.each(["update_status", "assign"] as const)("still retries a rate-limited %s, which has no key", async (type) => {
     await queueItem(type, { statusId: 2 });
     const { processSyncQueue } = await import("@/lib/sync-queue");

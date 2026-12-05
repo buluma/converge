@@ -1,7 +1,7 @@
 import { requireCurrentUser, requireRedmineClient } from "@/src/lib/auth";
 import { prisma } from "@/src/lib/db";
 import { jsonError, parseJson } from "@/src/lib/http";
-import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
+import { mapReplayableWriteError, type ReplayableWritePhase } from "@/src/lib/replayable-write";
 import { syncSingleIssue } from "@/src/lib/sync";
 import { trackFailure, trackSuccess } from "@/src/lib/telemetry";
 import { z } from "zod";
@@ -21,10 +21,12 @@ function parseIssueId(id: string): number {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
+  let phase: ReplayableWritePhase = "validation";
   try {
     const { id } = await context.params;
     const issueId = parseIssueId(id);
     const body = await parseJson(request, assignSchema);
+    phase = "preflight";
     if (hasOfflineActionScopeHeaders(request)) {
       const currentUser = await requireCurrentUser();
       const queuedScopeError = await offlineActionScopeErrorForUser(request, currentUser.id);
@@ -45,6 +47,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
 
     // Update issue assignee in Redmine
+    phase = "writing";
     await client.updateIssue(issueId, {
       assignedToId: body.userId,
     });
@@ -64,18 +67,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
     return Response.json({ ok: true });
   } catch (error) {
-    const message = redmineMessageFromError(error, "Unable to assign issue");
-    const status = message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? 400);
+    const { message, status, headers } = mapReplayableWriteError(error, "Unable to assign issue", phase);
 
     trackFailure({
       event: "issues.assign.failed",
       error,
       data: { status },
       metricName: "issue_assign_failed",
+      metricTags: { status_class: `${Math.floor(status / 100)}xx` },
       durationMetricName: "issue_assign_duration",
       durationMs: Date.now() - startedAt,
     });
 
-    return jsonError(message, status);
+    return jsonError(message, status, headers);
   }
 }

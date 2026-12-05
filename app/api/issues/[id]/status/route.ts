@@ -3,6 +3,7 @@ import { jsonError, parseJson } from "@/src/lib/http";
 import { isRateLimited, rateLimitHeaders } from "@/src/lib/rate-limit";
 import { redmineMessageFromError, redmineStatusFromError } from "@/src/lib/redmine";
 import { statusUpdateSchema } from "@/src/lib/schemas";
+import { mapReplayableWriteError, type ReplayableWritePhase } from "@/src/lib/replayable-write";
 import { syncSingleIssue } from "@/src/lib/sync";
 import { trackFailure, trackInfo, trackSuccess } from "@/src/lib/telemetry";
 import { hasOfflineActionScopeHeaders, offlineActionScopeError, offlineActionScopeErrorForUser } from "@/src/lib/redmine-scope";
@@ -21,10 +22,12 @@ function statusClass(status: number): string {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
+  let phase: ReplayableWritePhase = "validation";
   try {
     const { id } = await context.params;
     const issueId = parseIssueId(id);
     const body = await parseJson(request, statusUpdateSchema);
+    phase = "preflight";
     if (hasOfflineActionScopeHeaders(request)) {
       const currentUser = await requireCurrentUser();
       const queuedScopeError = await offlineActionScopeErrorForUser(request, currentUser.id);
@@ -74,9 +77,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const RESOLVED_STATUS_ID = 3;
     const isClosingOrResolving = body.statusId === CLOSED_STATUS_ID || body.statusId === RESOLVED_STATUS_ID;
 
+    phase = "writing";
     await client.updateIssueStatus(issueId, body.statusId, body.note);
 
     if (isClosingOrResolving) {
+      // The status update has already reached Redmine, even if reassignment cannot connect.
+      phase = "partially_applied";
       const issueData = detail.issue as { author?: { id: number }; assigned_to?: { id: number } };
       const authorId = issueData.author?.id;
       const currentUserId = (await client.getCurrentUser()).id;
@@ -107,8 +113,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
     return Response.json({ ok: true, issue });
   } catch (error) {
-    const message = redmineMessageFromError(error, "Unable to update status");
-    const status = message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? 400);
+    const { message, status, headers } = mapReplayableWriteError(error, "Unable to update status", phase);
     trackFailure({
       event: "issue.status.update.failed",
       error,
@@ -118,7 +123,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       durationMetricName: "issue_status_update_duration",
       durationMs: Date.now() - startedAt,
     });
-    return jsonError(message, status);
+    return jsonError(message, status, headers);
   }
 }
 

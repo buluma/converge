@@ -82,7 +82,7 @@ async function processSyncItem(item: ClaimedSyncQueueItem, confirmed: boolean): 
     } else if (res.status === 429) {
       return "unsent";
     }
-    return res.status >= 500 ? "uncertain" : "failed";
+    return res.status >= 400 && res.status < 500 ? "failed" : "uncertain";
   } catch (error) {
     console.error(`[SyncQueue] Item ${item.id} failed:`, error);
     if (isUnsentReplayError(error) || (error instanceof TypeError && !replayNetworkCode(error))) {
@@ -111,9 +111,10 @@ export async function processSyncQueue(retry?: SyncAttentionAction): Promise<{
       synced++;
     } else if (result === "deferred" || result === "unsent") {
       await finishSyncItem(id, owner, result === "deferred" && retry ? "attention" : "release");
-    } else if (result === "uncertain" && item.idempotencyKey) {
-      await finishSyncItem(id, owner, "attention");
-      failed++;
+    } else if (result === "uncertain") {
+      // Status and assignment can retry on the next flush without using the 4xx retry budget.
+      await finishSyncItem(id, owner, item.idempotencyKey ? "attention" : "release");
+      if (item.idempotencyKey) failed++;
     } else if (item.retries >= MAX_RETRIES) {
       await finishSyncItem(id, owner, "remove"); // Remove permanently failed items
       failed++;

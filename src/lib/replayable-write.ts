@@ -20,7 +20,7 @@ import {
 import { trackFailure, trackInfo, trackSuccess } from "@/src/lib/telemetry";
 
 // The server half of the offline replay contract, shared by the issue writes
-// the browser queue can replay (comment, timelog). It owns the rules the
+// the browser queue can replay. It owns the rules the
 // client in lib/sync-queue.ts reads back: the queued account and server
 // scope, the Idempotency-Key record, the limiter's "unsent" marker, and which
 // failures are unsent (safe to resend) or uncertain (held for the user).
@@ -54,6 +54,32 @@ export interface ReplayableWrite<Body, Written> {
     responseBody: unknown;
     successData: Record<string, unknown>;
   }>;
+}
+
+export type ReplayableWritePhase = "validation" | "preflight" | "writing" | "partially_applied";
+
+export function mapReplayableWriteError(
+  error: unknown,
+  fallback: string,
+  phase: ReplayableWritePhase,
+) {
+  const message = redmineMessageFromError(error, fallback);
+  const networkCode = replayNetworkCode(error);
+  const name = error && typeof error === "object" && "name" in error ? error.name : undefined;
+  const timedOut = networkCode === "ETIMEDOUT"
+    || networkCode === "UND_ERR_CONNECT_TIMEOUT"
+    || networkCode === "UND_ERR_HEADERS_TIMEOUT"
+    || networkCode === "UND_ERR_BODY_TIMEOUT"
+    || name === "AbortError"
+    || name === "TimeoutError";
+  const unsent = (phase === "writing" || phase === "preflight") && isUnsentReplayError(error);
+  const gatewayStatus = timedOut ? 504 : 502;
+  const fallbackStatus = phase === "validation" ? 400
+    : phase === "preflight" && !networkCode && !timedOut && name !== "TypeError" ? 500
+    : gatewayStatus;
+  const status = redmineStatusFromError(error) ?? (message === "Unauthorized" ? 401 : fallbackStatus);
+  const headers = unsent ? { [OFFLINE_REPLAY_UNSENT_HEADER]: "true" } : undefined;
+  return { message, status, headers };
 }
 
 function statusClass(status: number): string {
@@ -155,8 +181,9 @@ export async function runReplayableWrite<Body, Written>(
     });
     return Response.json(responseBody);
   } catch (error) {
-    const message = redmineMessageFromError(error, spec.failureMessage);
-    const unsent = writing && isUnsentReplayError(error);
+    const { message, status, headers } = mapReplayableWriteError(
+      error, spec.failureMessage, writing ? "writing" : "validation",
+    );
     if (replay && writing) {
       const released = replay;
       await releaseReplayKeyIfUnapplied(released, error).catch((releaseError) => {
@@ -167,9 +194,6 @@ export async function runReplayableWrite<Body, Written>(
         });
       });
     }
-    const gatewayStatus = replayNetworkCode(error) === "ETIMEDOUT"
-      || (error instanceof Error && error.name === "AbortError") ? 504 : 502;
-    const status = message === "Unauthorized" ? 401 : (redmineStatusFromError(error) ?? (writing ? gatewayStatus : 400));
     trackFailure({
       event: `${spec.event}.failed`,
       error,
@@ -179,6 +203,6 @@ export async function runReplayableWrite<Body, Written>(
       ...duration,
       durationMs: Date.now() - startedAt,
     });
-    return jsonError(message, status, unsent ? { [OFFLINE_REPLAY_UNSENT_HEADER]: "true" } : undefined);
+    return jsonError(message, status, headers);
   }
 }

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { RedmineError } from "@/src/lib/redmine";
 import { clearRateLimitState } from "@/src/lib/rate-limit";
 
 const mockRequireRedmineClient = vi.fn();
@@ -43,7 +44,11 @@ vi.mock("@/src/lib/auth", () => ({
 }));
 
 vi.mock("@/src/lib/db", () => ({
-  prisma: { userRedmineCredential: { findUnique: mockCredentialFindUnique }, offlineReplayKey },
+  prisma: {
+    issue: { findFirst: vi.fn().mockResolvedValue({ id: "local-issue" }) },
+    userRedmineCredential: { findUnique: mockCredentialFindUnique },
+    offlineReplayKey,
+  },
 }));
 
 vi.mock("@/src/lib/sync", () => ({
@@ -115,6 +120,69 @@ describe("API mutation routes", () => {
     expect(response.status).toBe(400);
     const body = await response.json();
     expect(body.error).toMatch(/not allowed/i);
+  });
+
+  describe.each([
+    ["status", () => import("@/app/api/issues/[id]/status/route"), { statusId: 2 }],
+    ["assign", () => import("@/app/api/issues/[id]/assign/route"), { userId: 2 }],
+  ] as const)("%s write failures", (_action, load, body) => {
+    it.each([
+      ["refused", new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }), 502, "true"],
+      ["DNS failure", new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }), 502, "true"],
+      ["timeout", new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } }), 504, null],
+      ["connect timeout", new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } }), 504, null],
+      ["abort", new DOMException("Aborted", "AbortError"), 504, null],
+      ["Redmine rejection", new RedmineError(422, ""), 422, null],
+    ] as const)("classifies a %s", async (_name, error, status, unsent) => {
+      const write = vi.fn().mockRejectedValue(error);
+      mockRequireRedmineClient.mockResolvedValue({
+        user: { id: "u1" },
+        cred: { baseUrl: "https://redmine.example.com" },
+        client: {
+          getIssue: vi.fn().mockResolvedValue({ issue: {} }),
+          updateIssueStatus: write,
+          updateIssue: write,
+        },
+      });
+
+      const { POST } = await load();
+      const response = await POST(new Request("http://localhost", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }), { params: Promise.resolve({ id: "123" }) });
+
+      expect(write).toHaveBeenCalledOnce();
+      expect(response.status).toBe(status);
+      expect(response.headers.get("x-converge-offline-replay-unsent")).toBe(unsent);
+    });
+  });
+
+  it("reports a refused reassignment after the status has already changed", async () => {
+    const updateIssueStatus = vi.fn().mockResolvedValue(undefined);
+    const updateIssue = vi.fn().mockRejectedValue(new TypeError("fetch failed", {
+      cause: { code: "ECONNREFUSED" },
+    }));
+    mockRequireRedmineClient.mockResolvedValue({
+      user: { id: "u1" },
+      cred: { baseUrl: "https://redmine.example.com" },
+      client: {
+        getIssue: vi.fn().mockResolvedValue({ issue: { author: { id: 2 } } }),
+        getCurrentUser: vi.fn().mockResolvedValue({ id: 1 }),
+        updateIssueStatus,
+        updateIssue,
+      },
+    });
+
+    const { POST } = await import("@/app/api/issues/[id]/status/route");
+    const response = await POST(new Request("http://localhost", {
+      method: "POST",
+      body: JSON.stringify({ statusId: 5 }),
+    }), { params: Promise.resolve({ id: "123" }) });
+
+    expect(updateIssueStatus).toHaveBeenCalledWith(123, 5, undefined);
+    expect(updateIssue).toHaveBeenCalledWith(123, { assignedToId: 2 });
+    expect(response.status).toBe(502);
+    expect(response.headers.get("x-converge-offline-replay-unsent")).toBeNull();
   });
 
   it("bulk updates statuses and reports partial failures", async () => {
