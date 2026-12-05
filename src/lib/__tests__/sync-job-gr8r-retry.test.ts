@@ -53,6 +53,8 @@ const { mockEnv, mockRetryFailedGr8rPushes } = vi.hoisted(() => ({
   mockEnv: {
     redmineSyncIssueScope: "open",
     slackNotifyEnabled: false,
+    // executeSyncJob renews its lease every leaderLockTtlMs / 3; without a TTL that interval is NaN and fires every 1ms.
+    leaderLockTtlMs: 90_000,
     gr8rUrl: "http://gr8r.test:8787" as string | undefined,
     gr8rToken: "t" as string | undefined,
   },
