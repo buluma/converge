@@ -26,7 +26,12 @@ export function verifySessionToken(token: string): string | null {
     return null;
   }
   const payload = `${userId}.${expRaw}`;
-  if (sign(payload) !== sig) {
+  const expectedSignature = Buffer.from(sign(payload));
+  const actualSignature = Buffer.from(sig);
+  if (
+    expectedSignature.length !== actualSignature.length ||
+    !crypto.timingSafeEqual(expectedSignature, actualSignature)
+  ) {
     return null;
   }
   const exp = Number(expRaw);

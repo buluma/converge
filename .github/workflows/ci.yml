@@ -196,7 +196,6 @@ jobs:
     env:
       DATABASE_URL: file:./test.db
       APP_ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
-      SESSION_SECRET: ci-build-secret
       NEXT_TELEMETRY_DISABLED: 1
     steps:
       - uses: actions/checkout@v7
@@ -217,7 +216,7 @@ jobs:
             ${{ runner.os }}-next-${{ hashFiles('bun.lock') }}-
       - run: bun install --frozen-lockfile
       - run: bunx prisma generate --schema=prisma/schema.dev.sqlite.prisma
-      - run: bun run build
+      - run: SESSION_SECRET="$(openssl rand -hex 32)" bun run build
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
