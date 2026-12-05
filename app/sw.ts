@@ -33,16 +33,11 @@ const serwist = new Serwist({
 
 serwist.addEventListeners();
 
-// I'll need to use a dynamic import or ensure processSyncQueue is SW-safe
 // Background Sync support
 self.addEventListener("sync", (event) => {
   if (event.tag === "sync-queue") {
-    console.log("[SW] Background sync triggered: sync-queue");
     event.waitUntil(
       processSyncQueue()
-        .then((data) => {
-          console.log("[SW] Background sync complete:", data);
-        })
         .catch((err) => {
           console.error("[SW] Background sync failed:", err);
         })
