@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { SETUP_TOKEN_HEADER } from "@/src/lib/setup-token-header";
 
 type BootstrapState = {
   configured: boolean;
   canBootstrap: boolean;
+  requiresSetupToken?: boolean;
 };
 
 export default function LoginPage() {
@@ -13,6 +15,7 @@ export default function LoginPage() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [setupToken, setSetupToken] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -48,7 +51,10 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      const res = await fetch("/api/redmine/bootstrap", { method: "POST" });
+      const res = await fetch("/api/redmine/bootstrap", {
+        method: "POST",
+        headers: setupToken ? { [SETUP_TOKEN_HEADER]: setupToken } : undefined,
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Bootstrap failed");
       router.push("/");
@@ -74,6 +80,19 @@ export default function LoginPage() {
             <p className="login-bootstrap-hint">
               Environment credentials detected. You can connect automatically.
             </p>
+            {bootstrap.requiresSetupToken && (
+              <div className="login-field">
+                <label htmlFor="setupToken">Setup token</label>
+                <input
+                  id="setupToken"
+                  type="password"
+                  autoComplete="off"
+                  value={setupToken}
+                  onChange={(e) => setSetupToken(e.target.value)}
+                  placeholder="SETUP_TOKEN from the deployment"
+                />
+              </div>
+            )}
             <button
               type="button"
               className="login-btn login-btn-secondary"

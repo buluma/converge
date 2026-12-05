@@ -23,6 +23,8 @@ function renderScreen(overrides: Partial<Parameters<typeof DashboardLoginScreen>
     bootstrapInfo: null,
     bootstrapBusy: false,
     onBootstrapFromEnv: vi.fn(),
+    setupToken: "",
+    onSetupTokenChange: vi.fn(),
     error: null,
     ...overrides,
   };
@@ -77,6 +79,24 @@ describe("DashboardLoginScreen", () => {
     });
     fireEvent.click(screen.getByText("login.useEnvConfig"));
     expect(props.onBootstrapFromEnv).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for the setup token only when bootstrap is available and requires one", () => {
+    renderScreen({ bootstrapInfo: { configured: true, canBootstrap: true, activeCredentials: 0 } });
+    expect(screen.queryByPlaceholderText("login.setupTokenPlaceholder")).toBeNull();
+
+    const props = renderScreen({
+      bootstrapInfo: { configured: true, canBootstrap: true, activeCredentials: 0, requiresSetupToken: true },
+    });
+    fireEvent.change(screen.getByPlaceholderText("login.setupTokenPlaceholder"), { target: { value: "deploy-token" } });
+    expect(props.onSetupTokenChange).toHaveBeenCalledWith("deploy-token");
+  });
+
+  it("does not ask for the setup token once an account exists", () => {
+    renderScreen({
+      bootstrapInfo: { configured: true, canBootstrap: false, activeCredentials: 1, requiresSetupToken: true },
+    });
+    expect(screen.queryByPlaceholderText("login.setupTokenPlaceholder")).toBeNull();
   });
 
   it("renders an error banner when error is set", () => {

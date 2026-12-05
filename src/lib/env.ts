@@ -84,6 +84,8 @@ export const env = {
   memoryLogIntervalMs: numberFromEnv("MEMORY_LOG_INTERVAL_MS", 60000),
   redmineBaseUrl: process.env.REDMINE_BASE_URL,
   redmineApiKey: process.env.REDMINE_API_KEY,
+  // Deployment-only secret that authorizes first-run bootstrap (src/lib/setup-token.ts).
+  setupToken: process.env.SETUP_TOKEN || undefined,
   redmineAllowedBaseUrls: csvFromEnv("REDMINE_ALLOWED_BASE_URLS"),
   redmineInsecureTlsHosts: csvFromEnv("REDMINE_INSECURE_TLS_HOSTS"),
   // Private webhook destinations are permitted only when their exact hostname or IP is trusted here.
