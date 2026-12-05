@@ -70,8 +70,7 @@ Open the `.env` file and set the following variables:
 
 - `REDMINE_BASE_URL`: The base URL of your Redmine instance (e.g., `https://redmine.example.com`).
 - `REDMINE_API_KEY`: Your Redmine API key.
-- `REDMINE_ALLOWED_BASE_URLS`: Optional comma-separated allowlist for connect/pair flows (e.g.,
-  `https://redmine.example.com,https://redbrick.example.com`).
+- `REDMINE_ALLOWED_BASE_URLS`: Comma-separated Redmine servers Converge may send an API key to (e.g., `https://redmine.example.com,https://redbrick.example.com`). `REDMINE_BASE_URL` is always approved. In production, with neither set, every Redmine request is refused; outside production an empty list allows any server. List a private server here to keep using it.
 - `REDMINE_INSECURE_TLS_HOSTS`: Optional comma-separated hostnames allowed to bypass TLS verification (recommended only for staging with incomplete
   certificate chains).
 - `REDMINE_SYNC_ISSUE_SCOPE`: Sync scope for `/issues.json` pulls. Allowed values: `assigned` (default, `assigned_to_id=me`), `open` (`status_id=open`),
@@ -175,7 +174,7 @@ A full list of helper targets is available in the [Makefile](../Makefile).
 - `STREAMLINE_PORTALS`: Poll several portals, each configured by `STREAMLINE_PORTAL_<NAME>_HOST`, `_TOKEN`, `_ENV` and `_API` (see above).
 - `REDMINE_BASE_URL`: Optional. Used for first-run bootstrap to pre-configure the Redmine connection.
 - `REDMINE_API_KEY`: Optional. Used for first-run bootstrap.
-- `REDMINE_ALLOWED_BASE_URLS`: Optional comma-separated Redmine base URL allowlist for user-provided connect/pair requests.
+- `REDMINE_ALLOWED_BASE_URLS`: Comma-separated Redmine servers Converge may send an API key to, checked before every request, not only at login. `REDMINE_BASE_URL` is always approved; production with neither set refuses every Redmine request.
 - `REDMINE_INSECURE_TLS_HOSTS`: Optional comma-separated hostname list for insecure TLS override on specific Redmine hosts.
 - `REDMINE_SYNC_ISSUE_SCOPE`: Optional sync scope override for Redmine issue imports (`assigned`, `open`, `all`; default `assigned`).
 
@@ -184,6 +183,8 @@ A full list of helper targets is available in the [Makefile](../Makefile).
 - Do not commit `.env` to Git.
 - Replace placeholder values (especially `SESSION_SECRET`) before deployment.
 - Keep Sentry DSNs in environment variables instead of hardcoding them in source files.
+- Converge does not follow redirects from Redmine, because fetch would carry the `X-Redmine-API-Key` header to the new address. A base URL that redirects (for example `http://` to `https://`) fails with a message saying so; use the final URL.
+- Rate limits and audit logs take the client address from the first `X-Forwarded-For` entry. That is only safe behind a proxy that replaces the header instead of appending to it, as Caddy's `reverse_proxy` does when `trusted_proxies` is not set, and when nothing else can reach the app's port: set `DOCKER_PORT=127.0.0.1:3000` (the compose default, `3000`, publishes on every interface, where anyone who can reach it can send their own `X-Forwarded-For`).
 
 ## Available Scripts
 
