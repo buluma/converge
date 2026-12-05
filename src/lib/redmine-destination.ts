@@ -24,8 +24,9 @@ function currentPolicy(): RedmineDestinationPolicy {
   };
 }
 
-// Scheme, host and port as URL normalises them (case, default port), plus the path without trailing slashes.
-function canonical(value: string): string | null {
+// Scheme, host and port as URL normalises them (case, default port), plus the path without trailing slashes. Also the
+// form a user's Redmine server is stored in for their identity (src/lib/redmine-connect.ts).
+export function canonicalRedmineBaseUrl(value: string): string | null {
   let url: URL;
   try {
     url = new URL(value.trim());
@@ -38,14 +39,14 @@ function canonical(value: string): string | null {
 }
 
 export function assertRedmineBaseUrlAllowed(baseUrl: string, policy: RedmineDestinationPolicy = currentPolicy()): void {
-  const target = canonical(baseUrl);
+  const target = canonicalRedmineBaseUrl(baseUrl);
   if (!target) {
     throw new RedmineDestinationError("Redmine base URL must be a plain http(s) URL");
   }
 
   // REDMINE_BASE_URL is operator configuration, so it is approved alongside the list.
   const approved = [...policy.allowed, ...(policy.configuredBaseUrl ? [policy.configuredBaseUrl] : [])]
-    .map(canonical)
+    .map(canonicalRedmineBaseUrl)
     .filter((item): item is string => item !== null);
 
   if (approved.length === 0) {

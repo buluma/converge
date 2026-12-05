@@ -183,6 +183,7 @@ A full list of helper targets is available in the [Makefile](../Makefile).
 - Do not commit `.env` to Git.
 - Replace placeholder values (especially `SESSION_SECRET`) before deployment.
 - Keep Sentry DSNs in environment variables instead of hardcoding them in source files.
+- A Converge user is the pair (Redmine server, Redmine user id), not a login: the same login on two approved servers gives two users with their own roles and data. Users created before this have no such pair until their next sign-in, which binds them only if the API key stored with the user, sent to its stored server, answers as the same Redmine user. If that key no longer works, the next sign-in creates a new user, and an admin has to move the role by hand.
 - Converge does not follow redirects from Redmine, because fetch would carry the `X-Redmine-API-Key` header to the new address. A base URL that redirects (for example `http://` to `https://`) fails with a message saying so; use the final URL.
 - Rate limits and audit logs take the client address from the first `X-Forwarded-For` entry. That is only safe behind a proxy that replaces the header instead of appending to it, as Caddy's `reverse_proxy` does when `trusted_proxies` is not set, and when nothing else can reach the app's port: set `DOCKER_PORT=127.0.0.1:3000` (the compose default, `3000`, publishes on every interface, where anyone who can reach it can send their own `X-Forwarded-For`).
 
