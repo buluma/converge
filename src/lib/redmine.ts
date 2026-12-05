@@ -99,6 +99,15 @@ export function redmineStatusFromError(error: unknown): number | null {
   return isRedmineError(error) ? error.status : null;
 }
 
+// The status alone ("Redmine request failed (422)") doesn't say which field Redmine rejected, so append its
+// validation errors for messages that go to logs and alerts.
+export function redmineErrorDetail(error: unknown): string {
+  if (isRedmineError(error) && error.errors.length > 0) {
+    return `${error.message}: ${error.errors.join(", ")}`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function redmineMessageFromError(error: unknown, fallback: string): string {
   if (!isRedmineError(error)) {
     return error instanceof Error ? error.message : fallback;

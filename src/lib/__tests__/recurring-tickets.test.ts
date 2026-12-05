@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import type { RedmineClient } from "@/src/lib/redmine";
+import { RedmineError, type RedmineClient } from "@/src/lib/redmine";
 import type { RecurringTicketInstance, RecurringTicketSeries } from "@/src/generated/prisma/client";
 
 const {
@@ -587,6 +587,36 @@ describe("runRecurringTicketsTick", () => {
     expect(result.created).toHaveLength(0);
     expect(result.createFailures).toHaveLength(1);
     expect(result.createFailures[0]).toMatchObject({ seriesKey: "team-support", error: "redmine unreachable" });
+  });
+
+  it("includes Redmine's validation errors in a create failure, so the alert says why", async () => {
+    const body = JSON.stringify({ errors: ["SL project is not included in the list"] });
+    const client = fakeClient({
+      createIssue: vi.fn().mockRejectedValue(new RedmineError(422, body, ["SL project is not included in the list"])),
+    });
+    mockSeriesFindMany.mockResolvedValue([fakeSeries()]);
+    mockInstanceFindUnique.mockResolvedValue(null);
+    mockInstanceFindMany.mockResolvedValue([]);
+
+    const result = await runRecurringTicketsTick(USER_ID, client, new Date("2026-07-19T12:00:00Z"));
+
+    expect(result.createFailures[0]).toMatchObject({
+      seriesKey: "team-support",
+      error: "Redmine request failed (422): SL project is not included in the list",
+    });
+  });
+
+  it("keeps the status-only message when Redmine returns no validation errors", async () => {
+    const client = fakeClient({
+      createIssue: vi.fn().mockRejectedValue(new RedmineError(500, "oops")),
+    });
+    mockSeriesFindMany.mockResolvedValue([fakeSeries()]);
+    mockInstanceFindUnique.mockResolvedValue(null);
+    mockInstanceFindMany.mockResolvedValue([]);
+
+    const result = await runRecurringTicketsTick(USER_ID, client, new Date("2026-07-19T12:00:00Z"));
+
+    expect(result.createFailures[0]).toMatchObject({ error: "Redmine request failed (500)" });
   });
 
   it("logs a warning but doesn't throw when the Redmine current user id doesn't match the expected author", async () => {
