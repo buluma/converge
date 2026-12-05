@@ -60,7 +60,8 @@ vi.mock("@/src/lib/db", () => ({
 }));
 
 vi.mock("@/src/lib/env", () => ({
-  env: { redmineSyncIssueScope: "open", slackNotifyEnabled: false },
+  // executeSyncJob renews its lease every leaderLockTtlMs / 3; without a TTL that interval is NaN and fires every 1ms.
+  env: { redmineSyncIssueScope: "open", slackNotifyEnabled: false, leaderLockTtlMs: 90_000 },
 }));
 vi.mock("@/src/lib/log", () => ({ logEvent: vi.fn() }));
 // executeSyncJob holds a per-job lease while it runs; grant it here.
