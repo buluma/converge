@@ -25,8 +25,9 @@ const AUTH_MARKERS = [
   "checkPermissionOrThrow",
   "requireRedmineClient",
   "requireRedmineClientForUser",
-  "requireExternalApiKey",
-  "validateExternalApiKey",
+  "requireExternalScope",
+  "requireExternalUser",
+  "requireExternalRedmine",
   "runReplayableWrite",
 ];
 

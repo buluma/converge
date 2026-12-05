@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 
 const mockEnv: {
   slackBotToken: string | undefined;
@@ -49,14 +49,15 @@ class MockSlackClient {
 }
 
 const mockGetAuthenticatedUserId = vi.fn();
-const mockRequireExternalApiKey = vi.fn();
+const mockRequireExternalScope = vi.fn();
+const SLACK_CLIENT = { name: "slack", keys: [], scopes: ["slack:notify", "slack:read"] };
 
 vi.mock("@/src/lib/auth", () => ({
   getAuthenticatedUserId: mockGetAuthenticatedUserId,
 }));
 
 vi.mock("@/src/lib/external-auth", () => ({
-  requireExternalApiKey: mockRequireExternalApiKey,
+  requireExternalScope: mockRequireExternalScope,
 }));
 
 vi.mock("@/src/lib/env", () => ({
@@ -83,7 +84,7 @@ describe("Slack test route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetAuthenticatedUserId.mockResolvedValue("user_1");
-    mockRequireExternalApiKey.mockReturnValue(null);
+    mockRequireExternalScope.mockReturnValue(SLACK_CLIENT);
   });
 
   describe("POST /api/slack/test", () => {
@@ -146,7 +147,7 @@ describe("Slack thread route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetAuthenticatedUserId.mockResolvedValue("user_1");
-    mockRequireExternalApiKey.mockReturnValue(null);
+    mockRequireExternalScope.mockReturnValue(SLACK_CLIENT);
   });
 
   describe("GET /api/slack/thread", () => {
@@ -212,15 +213,13 @@ describe("Slack notify route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetAuthenticatedUserId.mockResolvedValue("user_1");
-    mockRequireExternalApiKey.mockReturnValue(null);
+    mockRequireExternalScope.mockReturnValue(SLACK_CLIENT);
     mockSlackNotificationService.notifyIssueChanges = vi.fn().mockResolvedValue({ success: true });
   });
 
   describe("POST /api/slack/notify", () => {
     it("returns 401 when the external API key is missing/invalid", async () => {
-      mockRequireExternalApiKey.mockReturnValue(
-        new Response(JSON.stringify({ error: "Valid API key required" }), { status: 401 }),
-      );
+      mockRequireExternalScope.mockReturnValue(NextResponse.json({ error: "Valid API key required" }, { status: 401 }));
       const { POST } = await import("@/app/api/slack/notify/route");
       const request = new Request("http://localhost/api/slack/notify", {
         method: "POST",
@@ -228,6 +227,19 @@ describe("Slack notify route", () => {
       });
       const response = await POST(request as unknown as NextRequest);
       expect(response.status).toBe(401);
+    });
+
+    it("requires the slack:notify scope and stops on a refused key", async () => {
+      mockRequireExternalScope.mockReturnValue(NextResponse.json({ error: "This API key may not slack:notify" }, { status: 403 }));
+      const { POST } = await import("@/app/api/slack/notify/route");
+      const request = new Request("http://localhost/api/slack/notify", {
+        method: "POST",
+        body: JSON.stringify({ action: "test", issue: {} }),
+      });
+      const response = await POST(request as unknown as NextRequest);
+      expect(response.status).toBe(403);
+      expect(mockRequireExternalScope).toHaveBeenCalledWith(request, "slack:notify");
+      expect(mockSlackNotificationService.testNotification).not.toHaveBeenCalled();
     });
 
     it("returns 400 when payload is invalid", async () => {
@@ -347,6 +359,26 @@ describe("Slack notify route", () => {
         expect.objectContaining({ isClosed: false }),
         expect.objectContaining({ statusName: "Closed", isClosed: true }),
       );
+    });
+  });
+
+  describe("GET /api/slack/notify", () => {
+    it("requires the slack:read scope", async () => {
+      mockRequireExternalScope.mockReturnValue(NextResponse.json({ error: "This API key may not slack:read" }, { status: 403 }));
+      const { GET } = await import("@/app/api/slack/notify/route");
+      const request = new Request("http://localhost/api/slack/notify");
+      const response = await GET(request as unknown as NextRequest);
+      expect(response.status).toBe(403);
+      expect(mockRequireExternalScope).toHaveBeenCalledWith(request, "slack:read");
+      expect(mockSlackNotificationService.testNotification).not.toHaveBeenCalled();
+    });
+
+    it("reports the webhook status for a key with slack:read", async () => {
+      mockSlackNotificationService.testNotification.mockResolvedValue({ success: true, message: "Test sent" });
+      const { GET } = await import("@/app/api/slack/notify/route");
+      const response = await GET(new Request("http://localhost/api/slack/notify") as unknown as NextRequest);
+      expect(response.status).toBe(200);
+      expect((await response.json()).configured).toBe(true);
     });
   });
 });

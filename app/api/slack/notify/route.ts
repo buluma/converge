@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireExternalApiKey } from "@/src/lib/external-auth";
+import { requireExternalScope } from "@/src/lib/external-auth";
 import { logEvent } from "@/src/lib/log";
 import { getSlackNotificationService, type IssueState } from "@/src/lib/slack-notification-service";
 
@@ -30,9 +30,9 @@ const notifyPayloadSchema = z.object({
 export async function POST(request: NextRequest) {
   // Externally-facing webhook receiver: gate on the external API key so it
   // can't be used to inject arbitrary Slack notifications. Fail-closed —
-  // with no EXTERNAL_API_KEYS configured, no key is valid.
-  const unauthorized = requireExternalApiKey(request);
-  if (unauthorized) return unauthorized;
+  // with no EXTERNAL_API_CLIENTS key holding slack:notify, no key is valid.
+  const auth = requireExternalScope(request, "slack:notify");
+  if (auth instanceof NextResponse) return auth;
 
   try {
     const body = await request.json();
@@ -128,8 +128,8 @@ export async function POST(request: NextRequest) {
 
 // GET endpoint to check webhook status
 export async function GET(request: NextRequest) {
-  const unauthorized = requireExternalApiKey(request);
-  if (unauthorized) return unauthorized;
+  const auth = requireExternalScope(request, "slack:read");
+  if (auth instanceof NextResponse) return auth;
 
   const service = getSlackNotificationService();
   const testResult = await service.testNotification();

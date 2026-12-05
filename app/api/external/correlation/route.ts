@@ -1,15 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/src/lib/db";
 import { correlateWakaTime, applyTimeEntries, getAutoCreateOptionsFromEnv } from "@/src/lib/correlation";
-import { requireExternalApiKey } from "@/src/lib/external-auth";
+import { requireExternalUser, sameRedmineServer } from "@/src/lib/external-auth";
 import { requireRedmineClientForUser } from "@/src/lib/auth";
 import { trackFailure } from "@/src/lib/telemetry";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalUser(request, "correlation:read");
+  if (auth instanceof NextResponse) return auth;
 
   const { searchParams } = request.nextUrl;
   const start = searchParams.get("start");
@@ -19,8 +18,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    const user = auth.user;
 
     const result = await correlateWakaTime(user.id, {
       start,
@@ -35,12 +33,11 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalUser(request, "correlation:run");
+  if (auth instanceof NextResponse) return auth;
 
   try {
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) return NextResponse.json({ error: "No users" }, { status: 503 });
+    const user = auth.user;
 
     const body = await request.json().catch(() => ({}));
     const start = typeof body.start === "string" ? body.start : null;
@@ -59,7 +56,12 @@ export async function POST(request: NextRequest) {
     // to a user who simply hasn't connected Redmine.
     let client;
     try {
-      client = (await requireRedmineClientForUser(user.id)).client;
+      const connected = await requireRedmineClientForUser(user.id);
+      // CON-68: the key may only drive Redmine writes on the server it names.
+      if (!sameRedmineServer(connected.cred.baseUrl, auth.client.redmineBaseUrl)) {
+        return NextResponse.json({ error: "The user's Redmine connection is not on the server this API key is for" }, { status: 403 });
+      }
+      client = connected.client;
     } catch (error) {
       if (!(error instanceof Error) || error.message !== "Redmine account not connected") {
         trackFailure({

@@ -1,14 +1,29 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// Single source of truth for the external-API key used by
+// Single source of truth for the external-API clients used by
 // e2e/external-api.spec.ts. This file loads in the runner's main process
 // before workers fork, so setting the env here reaches both the spec
-// (process inheritance) and the webServer (env block below). A real
-// EXTERNAL_API_KEYS in the environment wins; the spec then uses its first key.
-const externalApiKeys =
-  process.env.EXTERNAL_API_KEYS || process.env.E2E_EXTERNAL_API_KEY || 'e2e-test-key';
-process.env.E2E_EXTERNAL_API_KEY =
-  process.env.E2E_EXTERNAL_API_KEY || externalApiKeys.split(',')[0];
+// (process inheritance) and the webServer (env block below).
+//
+// Keys are scoped and act for one bound user (CON-68): the spec seeds a user
+// with this Redmine server and user id, and each key below acts for it. The
+// identity is fictional; e2e never calls Redmine through these keys.
+process.env.E2E_EXTERNAL_API_KEY ||= 'e2e-external-api-key-'.padEnd(40, 'x');
+process.env.E2E_EXTERNAL_READ_KEY ||= 'e2e-external-read-key-'.padEnd(40, 'x');
+process.env.E2E_REDMINE_BASE_URL ||= 'https://redmine.e2e.invalid';
+process.env.E2E_REDMINE_USER_ID ||= '990001';
+
+const externalApiClients = JSON.stringify(
+  [
+    { name: 'e2e', key: process.env.E2E_EXTERNAL_API_KEY, scopes: ['tickets:read', 'tickets:update', 'correlation:read', 'correlation:run'] },
+    { name: 'e2e-reader', key: process.env.E2E_EXTERNAL_READ_KEY, scopes: ['tickets:read'] },
+  ].map(({ key, ...client }) => ({
+    ...client,
+    keys: [key],
+    redmineBaseUrl: process.env.E2E_REDMINE_BASE_URL,
+    redmineUserId: Number(process.env.E2E_REDMINE_USER_ID),
+  })),
+);
 
 export default defineConfig({
   testDir: './e2e',
@@ -35,7 +50,7 @@ export default defineConfig({
     timeout: 120 * 1000,
     env: {
       ...(process.env as Record<string, string>),
-      EXTERNAL_API_KEYS: externalApiKeys,
+      EXTERNAL_API_CLIENTS: externalApiClients,
     },
   },
 });

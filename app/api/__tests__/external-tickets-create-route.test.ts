@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { boundUser, externalClientsEnv, testApiKey } from "@/src/lib/__tests__/external-api-clients";
 
 // ── shared mocks ──────────────────────────────────────────────────
 
-const mockUserFindFirst = vi.fn();
+const mockUserFindUnique = vi.fn();
 const mockIssueAggregate = vi.fn();
 const mockIssueCreate = vi.fn();
 
 vi.mock("@/src/lib/db", () => ({
   prisma: {
-    user: { findFirst: mockUserFindFirst },
+    user: { findUnique: mockUserFindUnique },
     issue: { aggregate: mockIssueAggregate, create: mockIssueCreate },
   },
 }));
@@ -18,10 +19,10 @@ vi.mock("@/src/lib/telemetry", () => ({
   trackFailure: vi.fn(),
 }));
 
-function withKey(body: unknown) {
+function withKey(body: unknown, key = testApiKey("creator")) {
   return new NextRequest("http://localhost/api/external/tickets", {
     method: "POST",
-    headers: { "x-api-key": "test-key", "content-type": "application/json" },
+    headers: { "x-api-key": key, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
 }
@@ -38,8 +39,14 @@ function withoutKey(body: unknown) {
 describe("POST /api/external/tickets", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("EXTERNAL_API_KEYS", "test-key");
-    mockUserFindFirst.mockResolvedValue({ id: "user-1" });
+    vi.stubEnv(
+      "EXTERNAL_API_CLIENTS",
+      externalClientsEnv([
+        { name: "creator", scopes: ["tickets:create"] },
+        { name: "reader", scopes: ["tickets:read"] },
+      ]),
+    );
+    mockUserFindUnique.mockResolvedValue(boundUser({ id: "user-1" }));
     mockIssueAggregate.mockResolvedValue({ _max: { localIssueNumber: 5 } });
   });
 
@@ -104,8 +111,15 @@ describe("POST /api/external/tickets", () => {
     expect(mockIssueCreate).not.toHaveBeenCalled();
   });
 
-  it("returns 503 when there's no user to attach the ticket to", async () => {
-    mockUserFindFirst.mockResolvedValue(null);
+  it("returns 403 for a key without tickets:create", async () => {
+    const { POST } = await import("@/app/api/external/tickets/route");
+    const res = await POST(withKey({ subject: "x" }, testApiKey("reader")));
+    expect(res.status).toBe(403);
+    expect(mockIssueCreate).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 when the key's target user is not bound", async () => {
+    mockUserFindUnique.mockResolvedValue(null);
     const { POST } = await import("@/app/api/external/tickets/route");
     const res = await POST(withKey({ subject: "x" }));
     expect(res.status).toBe(503);

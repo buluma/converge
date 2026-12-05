@@ -13,11 +13,13 @@ import path from "path";
  * the dev server uses, and cleans them up afterwards. WakaTime fixture rows
  * use 2001 dates so they can never collide with real history (starts 2018).
  *
- * The valid-key tests need the server to know EXTERNAL_API_KEYS; playwright
- * config is the single source of the key — it sets E2E_EXTERNAL_API_KEY at
- * config-load and injects the matching EXTERNAL_API_KEYS into the webServer
- * env. A manually started dev server without that env var will fail the
- * valid-key tests — let playwright start the server itself.
+ * The valid-key tests need the server to know the scoped clients; playwright
+ * config is the single source of them — it sets E2E_EXTERNAL_API_KEY,
+ * E2E_EXTERNAL_READ_KEY and the target identity (E2E_REDMINE_BASE_URL,
+ * E2E_REDMINE_USER_ID) at config-load and injects the matching
+ * EXTERNAL_API_CLIENTS into the webServer env. A manually started dev server
+ * without that env var will fail the valid-key tests — let playwright start
+ * the server itself.
  */
 
 // Fixtures are shared file-level state; parallel workers would each run
@@ -28,6 +30,9 @@ test.describe.configure({ mode: "serial", timeout: 120_000 });
 const BASE_URL = process.env.E2E_BASE_URL || "http://localhost:3000";
 // Always set by playwright.config.ts before workers fork.
 const API_KEY = process.env.E2E_EXTERNAL_API_KEY as string;
+const READ_ONLY_KEY = process.env.E2E_EXTERNAL_READ_KEY as string;
+const REDMINE_BASE_URL = process.env.E2E_REDMINE_BASE_URL as string;
+const REDMINE_USER_ID = Number(process.env.E2E_REDMINE_USER_ID);
 const FIXTURE_REPO = "e2e/zzq-e2e-corr-fixture";
 const FIXTURE_DATES = ["2001-01-01", "2001-01-02"];
 
@@ -49,12 +54,19 @@ let issueId: string;
 let localIssueNumber: number;
 
 test.beforeAll(async () => {
-  // Correlation routes act on the first user by createdAt; reuse it so the
-  // fixtures land where the route looks. Create one on a fresh (CI) db.
-  let user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
+  // External routes act for the user bound to the key's Redmine server and
+  // user id (CON-68); seed that user so the fixtures land where they look.
+  let user = await prisma.user.findUnique({
+    where: { redmineBaseUrl_redmineUserId: { redmineBaseUrl: REDMINE_BASE_URL, redmineUserId: REDMINE_USER_ID } },
+  });
   if (!user) {
     user = await prisma.user.create({
-      data: { emailOrUsername: "e2e-external-api@example.com", displayName: "E2E" },
+      data: {
+        emailOrUsername: "e2e-external-api@example.com",
+        displayName: "E2E",
+        redmineBaseUrl: REDMINE_BASE_URL,
+        redmineUserId: REDMINE_USER_ID,
+      },
     });
     createdUser = true;
   }
@@ -148,6 +160,27 @@ test.describe("external API auth", () => {
       data: { notes: "should never land" },
     });
     expect(res.status()).toBe(401);
+  });
+
+  test("ticket list rejects a valid key sent as a query param", async ({ request }) => {
+    const res = await request.get(`${BASE_URL}/api/external/tickets?api_key=${encodeURIComponent(API_KEY)}`);
+    expect(res.status()).toBe(401);
+  });
+
+  test("ticket PATCH refuses a valid key without tickets:update", async ({ request }) => {
+    const res = await request.patch(`${BASE_URL}/api/external/tickets/L-${localIssueNumber}`, {
+      headers: { "x-api-key": READ_ONLY_KEY },
+      data: { notes: "should never land" },
+    });
+    expect(res.status()).toBe(403);
+  });
+
+  test("correlation apply refuses a valid key without correlation:run", async ({ request }) => {
+    const res = await request.post(`${BASE_URL}/api/external/correlation`, {
+      headers: { "x-api-key": READ_ONLY_KEY },
+      data: { start: FIXTURE_DATES[0], end: FIXTURE_DATES[1] },
+    });
+    expect(res.status()).toBe(403);
   });
 
   test("correlation apply rejects an invalid key", async ({ request }) => {

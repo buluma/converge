@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { boundUser, externalClientsEnv, testApiKey, TEST_REDMINE_SERVER } from "@/src/lib/__tests__/external-api-clients";
 
-const mockUserFindFirst = vi.fn();
+const mockUserFindUnique = vi.fn();
 const mockGetDueSeriesForCreate = vi.fn();
 const mockGetInstancesDueForClose = vi.fn();
 const mockRunRecurringTicketsTick = vi.fn();
@@ -9,7 +10,7 @@ const mockAcquireLeaderLock = vi.fn();
 const mockRequireRedmineClientForUser = vi.fn();
 
 vi.mock("@/src/lib/db", () => ({
-  prisma: { user: { findFirst: mockUserFindFirst } },
+  prisma: { user: { findUnique: mockUserFindUnique } },
 }));
 
 vi.mock("@/src/lib/recurring-tickets", () => ({
@@ -35,10 +36,15 @@ vi.mock("@/src/lib/telemetry", () => ({
   trackFailure: vi.fn(),
 }));
 
-function withKey(method: string) {
+const CLIENTS = externalClientsEnv([
+  { name: "cron", scopes: ["recurring-tickets:read", "recurring-tickets:run"] },
+  { name: "reader", scopes: ["tickets:read"] },
+]);
+
+function withKey(method: string, key = testApiKey("cron")) {
   return new NextRequest("http://localhost/api/external/recurring-tickets", {
     method,
-    headers: { "x-api-key": "test-key" },
+    headers: { "x-api-key": key },
   });
 }
 
@@ -49,8 +55,8 @@ function withoutKey(method: string) {
 describe("GET /api/external/recurring-tickets", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("EXTERNAL_API_KEYS", "test-key");
-    mockUserFindFirst.mockResolvedValue({ id: "user-1" });
+    vi.stubEnv("EXTERNAL_API_CLIENTS", CLIENTS);
+    mockUserFindUnique.mockResolvedValue(boundUser({ id: "user-1" }));
   });
 
   it("requires a valid API key", async () => {
@@ -89,21 +95,29 @@ describe("GET /api/external/recurring-tickets", () => {
     ]);
   });
 
-  it("returns 503 when there's no user", async () => {
-    mockUserFindFirst.mockResolvedValue(null);
+  it("returns 503 when the key's target user is not bound", async () => {
+    mockUserFindUnique.mockResolvedValue(null);
     const { GET } = await import("@/app/api/external/recurring-tickets/route");
     const res = await GET(withKey("GET"));
     expect(res.status).toBe(503);
+    expect(mockGetDueSeriesForCreate).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a key without recurring-tickets:read", async () => {
+    const { GET } = await import("@/app/api/external/recurring-tickets/route");
+    const res = await GET(withKey("GET", testApiKey("reader")));
+    expect(res.status).toBe(403);
+    expect(mockGetDueSeriesForCreate).not.toHaveBeenCalled();
   });
 });
 
 describe("POST /api/external/recurring-tickets", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("EXTERNAL_API_KEYS", "test-key");
-    mockUserFindFirst.mockResolvedValue({ id: "user-1" });
+    vi.stubEnv("EXTERNAL_API_CLIENTS", CLIENTS);
+    mockUserFindUnique.mockResolvedValue(boundUser({ id: "user-1" }));
     mockAcquireLeaderLock.mockResolvedValue(true);
-    mockRequireRedmineClientForUser.mockResolvedValue({ client: {} });
+    mockRequireRedmineClientForUser.mockResolvedValue({ cred: { baseUrl: TEST_REDMINE_SERVER }, client: {} });
     mockRunRecurringTicketsTick.mockResolvedValue({
       created: [],
       createFailures: [],
@@ -128,7 +142,8 @@ describe("POST /api/external/recurring-tickets", () => {
 
     expect(res.status).toBe(200);
     expect(body.locked).toBe(true);
-    expect(mockRequireRedmineClientForUser).not.toHaveBeenCalled();
+    // CON-68: the credential's server is checked before the lock is taken, so a refused key never holds it.
+    expect(mockRequireRedmineClientForUser.mock.invocationCallOrder[0]).toBeLessThan(mockAcquireLeaderLock.mock.invocationCallOrder[0]);
     expect(mockRunRecurringTicketsTick).not.toHaveBeenCalled();
   });
 
@@ -150,21 +165,41 @@ describe("POST /api/external/recurring-tickets", () => {
     expect(mockRunRecurringTicketsTick).toHaveBeenCalledWith("user-1", {});
   });
 
-  it("returns 503 when there's no user", async () => {
-    mockUserFindFirst.mockResolvedValue(null);
+  it("returns 503 when the key's target user is not bound", async () => {
+    mockUserFindUnique.mockResolvedValue(null);
     const { POST } = await import("@/app/api/external/recurring-tickets/route");
     const res = await POST(withKey("POST"));
     expect(res.status).toBe(503);
+    expect(mockAcquireLeaderLock).not.toHaveBeenCalled();
   });
 
-  it("returns 500 with the error message when the Redmine credential is missing", async () => {
+  it("returns 503 without taking the lock when the Redmine credential is missing", async () => {
     mockRequireRedmineClientForUser.mockRejectedValue(new Error("Redmine account not connected"));
 
     const { POST } = await import("@/app/api/external/recurring-tickets/route");
     const res = await POST(withKey("POST"));
     const body = await res.json();
 
-    expect(res.status).toBe(500);
-    expect(body.error).toBe("Redmine account not connected");
+    expect(res.status).toBe(503);
+    expect(body.error).toMatch(/no active Redmine connection/);
+    expect(mockAcquireLeaderLock).not.toHaveBeenCalled();
+    expect(mockRunRecurringTicketsTick).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a key without recurring-tickets:run", async () => {
+    const { POST } = await import("@/app/api/external/recurring-tickets/route");
+    const res = await POST(withKey("POST", testApiKey("reader")));
+    expect(res.status).toBe(403);
+    expect(mockAcquireLeaderLock).not.toHaveBeenCalled();
+    expect(mockRunRecurringTicketsTick).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when the user's Redmine credential is on another server", async () => {
+    mockRequireRedmineClientForUser.mockResolvedValue({ cred: { baseUrl: "https://other-redmine.example.com" }, client: {} });
+
+    const { POST } = await import("@/app/api/external/recurring-tickets/route");
+    const res = await POST(withKey("POST"));
+    expect(res.status).toBe(403);
+    expect(mockRunRecurringTicketsTick).not.toHaveBeenCalled();
   });
 });

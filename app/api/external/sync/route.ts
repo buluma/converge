@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/db";
 import { runSyncJob } from "@/src/lib/sync";
-import { requireExternalApiKey } from "@/src/lib/external-auth";
+import { requireExternalRedmine, requireExternalUser } from "@/src/lib/external-auth";
 import { trackFailure, trackInfo } from "@/src/lib/telemetry";
 
 export const runtime = "nodejs";
 
 // POST /api/external/sync  — trigger a full sync for the system user
 // GET  /api/external/sync  — return latest sync job status
-// Requires: X-API-Key header matching EXTERNAL_API_KEYS env var.
+// Requires an EXTERNAL_API_CLIENTS key with sync:read (GET) or sync:run (POST) in the X-API-Key header.
 
 function formatJob(job: { id: string; jobType: string; status: string; startedAt: Date | null; endedAt: Date | null; error: string | null; createdAt: Date }) {
   const durationMs = job.startedAt && job.endedAt
@@ -27,14 +27,11 @@ function formatJob(job: { id: string; jobType: string; status: string; startedAt
 }
 
 export async function GET(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalUser(request, "sync:read");
+  if (auth instanceof NextResponse) return auth;
 
   try {
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) {
-      return NextResponse.json({ error: "No users found" }, { status: 503 });
-    }
+    const user = auth.user;
 
     const [latestJob, state] = await Promise.all([
       prisma.syncJob.findFirst({
@@ -61,14 +58,11 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const authError = requireExternalApiKey(request);
-  if (authError) return authError;
+  const auth = await requireExternalRedmine(request, "sync:run");
+  if (auth instanceof NextResponse) return auth;
 
   try {
-    const user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
-    if (!user) {
-      return NextResponse.json({ error: "No users found — cannot trigger sync" }, { status: 503 });
-    }
+    const user = auth.user;
 
     trackInfo("external.sync.triggered", { userId: user.id });
     const { jobId } = await runSyncJob(user.id, "full_manual");
