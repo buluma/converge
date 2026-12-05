@@ -299,6 +299,8 @@
     "launchDashboard": "Begin Dashboard",
     "usingEnv": "Gebruik .env...",
     "useEnvConfig": "Gebruik .env-konfigurasie",
+    "setupTokenLabel": "Opstellingtoken",
+    "setupTokenPlaceholder": "SETUP_TOKEN van die ontplooiing",
     "envBootstrapHelp": ".env-bootstrap is slegs beskikbaar met die eerste keer (aktiewe geloofsbriewe: {activeCredentials}).",
     "connectionFailed": "Verbinding gefaal"
   },

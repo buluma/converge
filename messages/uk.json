@@ -305,6 +305,8 @@
     "launchDashboard": "Запустіть інформаційну панель",
     "usingEnv": "Використання .env...",
     "useEnvConfig": "Використовуйте конфігурацію .env",
+    "setupTokenLabel": "Токен налаштування",
+    "setupTokenPlaceholder": "SETUP_TOKEN з розгортання",
     "envBootstrapHelp": "Завантажувальна програма .env доступна лише під час першого запуску (активні облікові дані: {activeCredentials}).",
     "connectionFailed": "Connection failed"
   },

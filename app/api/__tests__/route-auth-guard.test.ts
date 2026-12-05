@@ -34,7 +34,7 @@ const AUTH_MARKERS = [
 const PUBLIC_ROUTES: Record<string, string> = {
   "health/route.ts": "Liveness/health probe — must answer without a session.",
   "redmine/connect/route.ts": "Login. Rate-limited per IP instead of session-gated.",
-  "redmine/bootstrap/route.ts": "First-run only — self-gates on activeCredentials === 0.",
+  "redmine/bootstrap/route.ts": "First-run only — needs SETUP_TOKEN (always in production) and self-gates on activeCredentials === 0.",
   "openapi/route.ts": "Public OpenAPI spec document.",
   "ai/status/route.ts": "AI provider health + feature flags. No user data or secrets.",
   "metrics/route.ts": "Monitoring counts for scrapers that cannot send a session cookie.",

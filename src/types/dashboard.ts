@@ -116,6 +116,7 @@ export type BootstrapInfo = {
   configured: boolean;
   canBootstrap: boolean;
   activeCredentials: number;
+  requiresSetupToken?: boolean;
 } | null;
 
 export type FilterPreset = {

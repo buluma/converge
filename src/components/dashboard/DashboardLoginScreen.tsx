@@ -13,6 +13,8 @@ interface DashboardLoginScreenProps {
   bootstrapInfo: BootstrapInfo;
   bootstrapBusy: boolean;
   onBootstrapFromEnv: () => void;
+  setupToken: string;
+  onSetupTokenChange: (value: string) => void;
   error: string | null;
 }
 
@@ -26,6 +28,8 @@ export function DashboardLoginScreen({
   bootstrapInfo,
   bootstrapBusy,
   onBootstrapFromEnv,
+  setupToken,
+  onSetupTokenChange,
   error,
 }: DashboardLoginScreenProps) {
   const { t } = useI18n();
@@ -63,6 +67,18 @@ export function DashboardLoginScreen({
             <button type="submit" disabled={loading}>
               {loading ? t('login.connecting') : t('login.launchDashboard')}
             </button>
+            {bootstrapInfo?.configured && bootstrapInfo.canBootstrap && bootstrapInfo.requiresSetupToken && (
+              <label>
+                {t('login.setupTokenLabel')}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={setupToken}
+                  onChange={(e) => onSetupTokenChange(e.target.value)}
+                  placeholder={t('login.setupTokenPlaceholder')}
+                />
+              </label>
+            )}
             {bootstrapInfo?.configured && (
               <button
                 type="button"
