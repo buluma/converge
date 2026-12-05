@@ -1,3 +1,4 @@
+import { assertRedmineBaseUrlAllowed } from "@/src/lib/redmine-destination";
 import { env } from "@/src/lib/env";
 import { logEvent } from "@/src/lib/log";
 
@@ -182,7 +183,15 @@ export class RedmineClient {
     if (!(error instanceof TypeError)) {
       return null;
     }
-    const code = (error as { cause?: { code?: string } }).cause?.code;
+    const cause = (error as { cause?: { code?: string; message?: string } }).cause;
+    // redirect: "error" (see request()) surfaces as a fetch TypeError whose cause says so.
+    if (cause?.message === "unexpected redirect") {
+      return new Error(
+        "Redmine answered with a redirect, which Converge does not follow because it would carry the API key to the new address. " +
+          "Use the final URL (scheme, host and path) as the Redmine base URL.",
+      );
+    }
+    const code = cause?.code;
     if (code === "UNABLE_TO_GET_ISSUER_CERT_LOCALLY" || code === "SELF_SIGNED_CERT_IN_CHAIN") {
       const host = this.host() ?? this.baseUrl;
       return new Error(
@@ -203,6 +212,7 @@ export class RedmineClient {
       appendOnly?: boolean;
     },
   ): Promise<T> {
+    assertRedmineBaseUrlAllowed(this.normalizedBaseUrl);
     const maxAttempts = init?.appendOnly ? 1 : 3;
     const timeoutMs = this.options.timeoutMs ?? 12000;
 
@@ -220,6 +230,8 @@ export class RedmineClient {
             ...(requestInit.headers ?? {}),
           },
           cache: "no-store",
+          // fetch keeps custom headers such as X-Redmine-API-Key across a cross-origin redirect.
+          redirect: "error",
           signal: controller.signal,
           ...(dispatcher ? { dispatcher } : {}),
         };
@@ -691,6 +703,7 @@ export class RedmineClient {
   }
 
   async downloadAttachment(pathOrUrl: string): Promise<Response> {
+    assertRedmineBaseUrlAllowed(this.normalizedBaseUrl);
     const base = trimBaseUrl(this.baseUrl);
     const baseUrl = new URL(base);
     const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(pathOrUrl) ? pathOrUrl : `${base}${pathOrUrl}`);
