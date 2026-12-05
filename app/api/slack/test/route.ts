@@ -1,12 +1,18 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId } from "@/src/lib/auth";
 import { env } from "@/src/lib/env";
+import { hasPermission } from "@/src/lib/rbac";
 import { SlackNotifier } from "@/src/lib/slack-notifier";
 import { trackFailure } from "@/src/lib/telemetry";
 
 export async function POST() {
-  if (!(await getAuthenticatedUserId())) {
+  const userId = await getAuthenticatedUserId();
+  if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  // CON-63: a test post lands in the team's channel, so it is a Slack management action, not something any user can do.
+  if (!(await hasPermission(userId, "slack:manage"))) {
+    return NextResponse.json({ error: "You do not have permission to manage Slack notifications" }, { status: 403 });
   }
 
   if (!env.slackBotToken) {
