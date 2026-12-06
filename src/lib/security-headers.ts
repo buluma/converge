@@ -2,25 +2,39 @@
 // the app rather than only at a reverse proxy, so they hold however the app
 // is deployed.
 
-// Report-only until the reports show what an enforced policy must allow.
-// 'unsafe-inline' scripts are needed by Next.js without nonces; moving to
-// nonces is the step before enforcing. An enforcing Content-Security-Policy
-// is deliberately not set here: the attachment route sends its own strict
-// sandbox policy, and a global one would compete with it.
-const CSP_REPORT_ONLY = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "connect-src 'self'",
-  "worker-src 'self'",
-  "frame-src 'self'",
-  "frame-ancestors 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-];
+// The CSP is built per request in proxy.ts, because it carries a fresh nonce (CON-92): Next.js reads the nonce from
+// the request's policy header and puts it on its own scripts, so script-src needs no 'unsafe-inline'. 'strict-dynamic'
+// lets those scripts load the chunks they import; CSP3 browsers then ignore 'self' for scripts.
+//
+// Still report-only: the reports go to Sentry, and the policy is enforced once they show nothing it would break.
+// Styles keep 'unsafe-inline' because React and the app set style="" attributes, which a nonce cannot cover.
+// Enforcing must keep the attachment route's own strict sandbox policy in force: proxy.ts sends this policy only on
+// non-API routes, so it never reaches /api responses such as the attachment download.
+export const CSP_HEADER = "Content-Security-Policy-Report-Only";
+
+export function contentSecurityPolicy(nonce: string, options: { reportUri?: string; development?: boolean } = {}): string {
+  return [
+    "default-src 'self'",
+    // React rebuilds server error stacks with eval in development only; production needs no 'unsafe-eval'.
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${options.development ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "frame-src 'self'",
+    "frame-ancestors 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    ...(options.reportUri ? [`report-uri ${options.reportUri}`] : []),
+  ].join("; ");
+}
+
+/** A fresh, unguessable nonce for one response. */
+export function createCspNonce(): string {
+  return btoa(crypto.randomUUID());
+}
 
 /** Sentry's CSP report endpoint for a DSN such as https://KEY@HOST[/PREFIX]/PROJECT. */
 export function cspReportUri(dsn: string | undefined): string | undefined {
@@ -38,14 +52,12 @@ export function cspReportUri(dsn: string | undefined): string | undefined {
   return `${url.protocol}//${url.host}${prefix}/api/${projectId}/security/?sentry_key=${url.username}`;
 }
 
-export function securityHeaders(sentryDsn?: string): { key: string; value: string }[] {
-  const reportUri = cspReportUri(sentryDsn);
-  const policy = [...CSP_REPORT_ONLY, ...(reportUri ? [`report-uri ${reportUri}`] : [])].join("; ");
+// Static headers for every route, from next.config.ts. The CSP is not among them: it needs a per-request nonce.
+export function securityHeaders(): { key: string; value: string }[] {
   return [
     { key: "X-Content-Type-Options", value: "nosniff" },
     // SAMEORIGIN, not DENY: attachment PDFs are previewed in a same-origin iframe.
     { key: "X-Frame-Options", value: "SAMEORIGIN" },
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-    { key: "Content-Security-Policy-Report-Only", value: policy },
   ];
 }

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
+import { headers } from "next/headers";
 import { Sora, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 import "./styles/components.css";
@@ -65,6 +66,8 @@ export default async function RootLayout({
   const userId = await getSessionUserId();
   const isAuthenticated = !!userId;
   const canViewOps = userId ? await hasPermission(userId, "ops:view") : false;
+  // proxy.ts sets a fresh nonce per request (CON-92); Next.js nonces its own scripts, this one needs it passed.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -73,6 +76,7 @@ export default async function RootLayout({
         <Script
           src="/scripts/theme-init.js"
           strategy="beforeInteractive"
+          nonce={nonce}
         />
       </head>
       <body className={`${sora.variable} ${mono.variable} ${display.variable}`}>

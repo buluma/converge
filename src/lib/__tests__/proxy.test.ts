@@ -78,3 +78,51 @@ describe("proxy page auth", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 });
+
+describe("proxy CSP nonce (CON-92)", () => {
+  const CSP = "Content-Security-Policy-Report-Only";
+  const nonceOf = (policy: string | null) => policy?.match(/'nonce-([^']+)'/)?.[1];
+
+  it("sends a nonce policy on a signed-in page and hands Next.js the same nonce on the request", () => {
+    const res = proxy(req({ method: "GET", cookie: VALID_TOKEN, path: "/issues/42" }));
+    const policy = res.headers.get(CSP);
+    const nonce = nonceOf(policy);
+    expect(nonce).toBeTruthy();
+    expect(policy).toContain(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`);
+    expect(res.headers.get("Content-Security-Policy")).toBeNull();
+    // NextResponse.next({ request: { headers } }) forwards overridden request headers as x-middleware-request-*.
+    expect(res.headers.get("x-middleware-request-x-nonce")).toBe(nonce);
+    expect(nonceOf(res.headers.get(`x-middleware-request-${CSP.toLowerCase()}`))).toBe(nonce);
+  });
+
+  it("sends it on the public login page too", () => {
+    const res = proxy(req({ method: "GET", path: "/login" }));
+    expect(nonceOf(res.headers.get(CSP))).toBeTruthy();
+  });
+
+  it("uses a fresh nonce for every response", () => {
+    const a = nonceOf(proxy(req({ method: "GET", cookie: VALID_TOKEN, path: "/" })).headers.get(CSP));
+    const b = nonceOf(proxy(req({ method: "GET", cookie: VALID_TOKEN, path: "/" })).headers.get(CSP));
+    expect(a).not.toBe(b);
+  });
+
+  it("replaces an x-nonce the client sent", () => {
+    const request = req({ method: "GET", cookie: VALID_TOKEN, path: "/" });
+    request.headers.set("x-nonce", "attacker-chosen");
+    const res = proxy(request);
+    expect(res.headers.get("x-middleware-request-x-nonce")).not.toBe("attacker-chosen");
+    expect(res.headers.get(CSP)).not.toContain("attacker-chosen");
+  });
+
+  it("sends no page policy on API responses, so the attachment route's own policy stands alone", () => {
+    const res = proxy(req({ method: "GET", cookie: VALID_TOKEN, path: "/api/issues/1/attachments/2" }));
+    expect(res.headers.get(CSP)).toBeNull();
+    expect(res.headers.get("x-middleware-request-x-nonce")).toBeNull();
+  });
+
+  it("sends none on a redirect to the login page", () => {
+    const res = proxy(req({ method: "GET", path: "/issues/42" }));
+    expect(res.status).toBe(307);
+    expect(res.headers.get(CSP)).toBeNull();
+  });
+});

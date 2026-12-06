@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import nextConfig from "@/next.config";
-import { cspReportUri, securityHeaders } from "@/src/lib/security-headers";
+import { contentSecurityPolicy, createCspNonce, CSP_HEADER, cspReportUri, securityHeaders } from "@/src/lib/security-headers";
 
 function header(headers: { key: string; value: string }[], key: string) {
   return headers.find((h) => h.key.toLowerCase() === key.toLowerCase())?.value;
@@ -16,7 +16,7 @@ describe("Next.js response headers", () => {
     });
     expect(rules).toContainEqual({
       source: "/:path*",
-      headers: expect.arrayContaining(securityHeaders(process.env.NEXT_PUBLIC_SENTRY_DSN)),
+      headers: expect.arrayContaining(securityHeaders()),
     });
     for (const rule of rules ?? []) {
       if (rule.source === "/api/:path*") continue;
@@ -34,23 +34,54 @@ describe("securityHeaders", () => {
     expect(header(headers, "Referrer-Policy")).toBe("strict-origin-when-cross-origin");
   });
 
-  it("only reports the CSP, and never sets an enforcing one that would replace a route's own", () => {
+  it("leaves the CSP to proxy.ts, which needs a nonce per request", () => {
     const headers = securityHeaders();
     expect(header(headers, "Content-Security-Policy")).toBeUndefined();
-    const policy = header(headers, "Content-Security-Policy-Report-Only");
+    expect(header(headers, "Content-Security-Policy-Report-Only")).toBeUndefined();
+  });
+});
+
+describe("contentSecurityPolicy", () => {
+  it("is still report-only, so it cannot override the attachment route's enforced policy", () => {
+    expect(CSP_HEADER).toBe("Content-Security-Policy-Report-Only");
+  });
+
+  it("allows scripts by nonce and strict-dynamic, without unsafe-inline or unsafe-eval", () => {
+    const policy = contentSecurityPolicy("abc123");
+    const scriptSrc = policy.split("; ").find((d) => d.startsWith("script-src "));
+    expect(scriptSrc).toBe("script-src 'self' 'nonce-abc123' 'strict-dynamic'");
     expect(policy).toContain("default-src 'self'");
     expect(policy).toContain("object-src 'none'");
+    expect(policy).toContain("base-uri 'self'");
     expect(policy).toContain("frame-ancestors 'self'");
     expect(policy).not.toContain("report-uri");
     expect(policy).not.toMatch(/\n/);
   });
 
-  it("sends CSP reports to Sentry when a DSN is configured", () => {
-    const policy = header(
-      securityHeaders("https://abc123@o42.ingest.sentry.io/7"),
-      "Content-Security-Policy-Report-Only",
-    );
+  it("keeps unsafe-inline for styles only, since style attributes cannot carry a nonce", () => {
+    const directives = contentSecurityPolicy("n").split("; ");
+    expect(directives).toContain("style-src 'self' 'unsafe-inline'");
+    expect(directives.filter((d) => d.includes("'unsafe-inline'"))).toEqual(["style-src 'self' 'unsafe-inline'"]);
+  });
+
+  it("adds unsafe-eval only in development", () => {
+    expect(contentSecurityPolicy("n", { development: true })).toContain("script-src 'self' 'nonce-n' 'strict-dynamic' 'unsafe-eval'");
+    expect(contentSecurityPolicy("n", { development: false })).not.toContain("unsafe-eval");
+  });
+
+  it("sends reports to Sentry when given a report URI", () => {
+    const policy = contentSecurityPolicy("n", { reportUri: cspReportUri("https://abc123@o42.ingest.sentry.io/7") });
     expect(policy).toMatch(/; report-uri https:\/\/o42\.ingest\.sentry\.io\/api\/7\/security\/\?sentry_key=abc123$/);
+  });
+});
+
+describe("createCspNonce", () => {
+  it("returns a different base64 value each time", () => {
+    const a = createCspNonce();
+    const b = createCspNonce();
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^[A-Za-z0-9+/]+=*$/);
+    expect(a.length).toBeGreaterThanOrEqual(24);
   });
 });
 

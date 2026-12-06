@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { CSP_HEADER, contentSecurityPolicy, createCspNonce, cspReportUri } from "./src/lib/security-headers";
 
 const SESSION_COOKIE = "rd_session";
 
@@ -54,6 +55,26 @@ function isCsrfBlocked(request: NextRequest): boolean {
   return false;
 }
 
+/**
+ * Lets a page request through with this response's CSP nonce (CON-92). The nonce and the policy go on the request,
+ * where Next.js finds them while rendering and adds the nonce to its own scripts (and app/layout.tsx reads x-nonce
+ * for the theme script), and the policy goes on the response for the browser. set() replaces any x-nonce or policy
+ * header the client sent.
+ */
+function nextWithCsp(request: NextRequest): NextResponse {
+  const nonce = createCspNonce();
+  const policy = contentSecurityPolicy(nonce, {
+    reportUri: cspReportUri(process.env.NEXT_PUBLIC_SENTRY_DSN),
+    development: process.env.NODE_ENV === "development",
+  });
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set(CSP_HEADER, policy);
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  response.headers.set(CSP_HEADER, policy);
+  return response;
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -62,11 +83,16 @@ export function proxy(request: NextRequest) {
     return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
   }
 
+  // API responses are not documents and get no page CSP; the attachment route sends its own strict policy.
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.next();
+  }
+
   if (
     PUBLIC_FILES.includes(pathname) ||
     PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))
   ) {
-    return NextResponse.next();
+    return nextWithCsp(request);
   }
 
   const token = request.cookies.get(SESSION_COOKIE)?.value;
@@ -85,7 +111,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  return NextResponse.next();
+  return nextWithCsp(request);
 }
 
 export const config = {
