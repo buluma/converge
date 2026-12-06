@@ -311,6 +311,28 @@ describe("correlateWakaTime", () => {
     expect(result.unmatched).toHaveLength(0);
   });
 
+  // "workspace" is OpenClaw's working folder, not a repo; browser heartbeats inherited it as their
+  // project, so it is skipped like "unknown" (CON-2).
+  it("skips the OpenClaw workspace project", async () => {
+    mockIssueFindMany.mockResolvedValue([
+      localIssue("t1", 1, "SL2", ["buluma/SL2"]),
+      localIssue("t37", 37, "workspace", ["buluma/workspace"]),
+    ]);
+    mockWakaFindMany.mockResolvedValue([
+      wakaRow("2026-06-20", [
+        { name: "workspace", total_seconds: 20000 },
+        { name: "SL2", total_seconds: 3600 },
+      ]),
+    ]);
+    mockTimeEntryFindMany.mockResolvedValue([]);
+
+    const result = await correlateWakaTime(USER_ID, { start: "2026-06-20", end: "2026-06-20" });
+
+    expect(result.matched).toHaveLength(1);
+    expect(result.matched[0].ticketId).toBe("t1");
+    expect(result.unmatched).toHaveLength(0);
+  });
+
   it("marks already-logged dates", async () => {
     mockIssueFindMany.mockResolvedValue([
       localIssue("t1", 1, "SL2", ["buluma/SL2"]),

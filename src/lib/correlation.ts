@@ -77,8 +77,10 @@ export function getAutoCreateOptionsFromEnv(): { thresholdSeconds: number; defau
   return { thresholdSeconds, defaultOwner };
 }
 
-// WakaTime/Wakapi's name for time without a project, normalized.
-const UNKNOWN_PROJECT = "unknown";
+// WakaTime project names that are never a real project, normalized: Wakapi's name for time
+// without a project (CON-97), and OpenClaw's working folder, which browser heartbeats
+// inherited as their project (CON-2).
+const IGNORED_PROJECTS = new Set(["unknown", "workspace"]);
 
 /**
  * Normalize a project or repo name for matching.
@@ -353,9 +355,9 @@ export async function correlateWakaTime(
     const projects = (row.projectsJson as WakaBreakdown[]) ?? [];
     for (const proj of projects) {
       if (proj.total_seconds <= 0) continue;
-      // Wakapi reports time with no project (mostly browsing) as "unknown". It isn't a
-      // project, so it must not be matched, sent to the catch-all or auto-created (CON-97).
-      if (normalizeProjectName(proj.name) === UNKNOWN_PROJECT) continue;
+      // Names that aren't projects (see IGNORED_PROJECTS) must not be matched, sent to the
+      // catch-all or auto-created.
+      if (IGNORED_PROJECTS.has(normalizeProjectName(proj.name))) continue;
 
       // An exact repo match takes precedence over legacy guesses. Substring
       // matching remains a fallback for projects without a recorded owner.
