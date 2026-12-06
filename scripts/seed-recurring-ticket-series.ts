@@ -40,7 +40,7 @@ const SERIES = [
     createDayOfMonth: 1,
     closeDayOfMonth: null as number | null,
     wakatimeProjectName: "team-support", // TODO: real WakaTime "project" tag
-    defaultActivityId: 9,
+    defaultActivityId: 31,
     defaultActivityName: "Development",
     expectsTime: false,
   },
@@ -63,7 +63,7 @@ const SERIES = [
     createDayOfMonth: 1,
     closeDayOfMonth: null as number | null,
     wakatimeProjectName: "example-support", // TODO: real WakaTime "project" tag
-    defaultActivityId: 9,
+    defaultActivityId: 31,
     defaultActivityName: "Development",
     expectsTime: false,
   },

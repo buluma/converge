@@ -91,7 +91,8 @@ const EMPTY_FORM: FormState = {
   createDayOfMonth: "1",
   closeDayOfMonth: "",
   wakatimeProjectName: "",
-  defaultActivityId: "9",
+  // 31 is Development; Redmine activity 9 is inactive.
+  defaultActivityId: "31",
   defaultActivityName: "Development",
   expectsTime: false,
 };

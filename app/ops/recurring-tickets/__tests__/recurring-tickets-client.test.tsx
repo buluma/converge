@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { RecurringTicketsClient } from "../recurring-tickets-client";
@@ -92,5 +92,17 @@ describe("RecurringTicketsClient", () => {
 
     const actions = container.querySelector(".rt-row-actions");
     expect(actions?.querySelectorAll("button")).toHaveLength(2);
+  });
+
+  // Redmine activity 9 is inactive; time entries are pushed as 31 (Development), so a new
+  // series should not start from the dead id (CON-2).
+  it("starts a new series with activity 31 (Development)", () => {
+    const { container } = render(<RecurringTicketsClient initialSeries={[]} initialInstances={[]} />);
+
+    fireEvent.click(screen.getByText("recurringTickets.addSeries"));
+
+    const activityId = container.querySelector<HTMLInputElement>("#defaultActivityId");
+    expect(activityId?.value).toBe("31");
+    expect(container.querySelector<HTMLInputElement>("#defaultActivityName")?.value).toBe("Development");
   });
 });
