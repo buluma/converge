@@ -277,6 +277,40 @@ describe("correlateWakaTime", () => {
     expect(result.unmatched[0].totalSeconds).toBe(1800);
   });
 
+  // Wakapi reports time with no project as "unknown"; it is not a project and must never be logged (CON-97).
+  it("skips WakaTime's unknown project instead of matching, catching or reporting it", async () => {
+    mockIssueFindMany.mockResolvedValue([
+      localIssue("t1", 1, "SL2", ["buluma/SL2"]),
+      localIssue("t15", 15, "unknown", ["buluma/unknown"]),
+    ]);
+    mockIssueFindFirst.mockResolvedValue({
+      id: "misc-1",
+      localIssueNumber: 999,
+      subject: "Misc / Unlinked",
+      projectName: "Misc",
+      spentHours: 0,
+    });
+    mockWakaFindMany.mockResolvedValue([
+      wakaRow("2026-06-20", [
+        { name: "unknown", total_seconds: 30000 },
+        { name: "Unknown", total_seconds: 600 },
+        { name: "SL2", total_seconds: 3600 },
+      ]),
+    ]);
+    mockTimeEntryFindMany.mockResolvedValue([]);
+
+    const result = await correlateWakaTime(USER_ID, {
+      start: "2026-06-20",
+      end: "2026-06-20",
+      catchAllIssueId: "misc-1",
+    });
+
+    expect(result.matched).toHaveLength(1);
+    expect(result.matched[0].ticketId).toBe("t1");
+    expect(result.matched[0].totalSeconds).toBe(3600);
+    expect(result.unmatched).toHaveLength(0);
+  });
+
   it("marks already-logged dates", async () => {
     mockIssueFindMany.mockResolvedValue([
       localIssue("t1", 1, "SL2", ["buluma/SL2"]),
@@ -321,7 +355,7 @@ describe("correlateWakaTime", () => {
       spentHours: 0,
     });
     mockWakaFindMany.mockResolvedValue([
-      wakaRow("2026-06-20", [{ name: "unknown", total_seconds: 1800 }]),
+      wakaRow("2026-06-20", [{ name: "random-project", total_seconds: 1800 }]),
     ]);
     mockTimeEntryFindMany.mockResolvedValue([]);
 
@@ -334,7 +368,7 @@ describe("correlateWakaTime", () => {
     expect(result.unmatched).toHaveLength(0);
     expect(result.matched).toHaveLength(1);
     expect(result.matched[0].ticketId).toBe("misc-1");
-    expect(result.matched[0].repo).toBe("unknown"); // original project name preserved for traceability
+    expect(result.matched[0].repo).toBe("random-project"); // original project name preserved for traceability
     expect(result.matched[0].totalSeconds).toBe(1800);
   });
 
@@ -368,7 +402,7 @@ describe("correlateWakaTime", () => {
     mockIssueFindMany.mockResolvedValue([]);
     mockIssueFindFirst.mockResolvedValue(null); // deleted ticket, wrong user, etc.
     mockWakaFindMany.mockResolvedValue([
-      wakaRow("2026-06-20", [{ name: "unknown", total_seconds: 1800 }]),
+      wakaRow("2026-06-20", [{ name: "random-project", total_seconds: 1800 }]),
     ]);
     mockTimeEntryFindMany.mockResolvedValue([]);
 
@@ -385,7 +419,7 @@ describe("correlateWakaTime", () => {
   it("without catchAllIssueId, behaves exactly as before (no prisma.issue.findFirst call)", async () => {
     mockIssueFindMany.mockResolvedValue([]);
     mockWakaFindMany.mockResolvedValue([
-      wakaRow("2026-06-20", [{ name: "unknown", total_seconds: 1800 }]),
+      wakaRow("2026-06-20", [{ name: "random-project", total_seconds: 1800 }]),
     ]);
     mockTimeEntryFindMany.mockResolvedValue([]);
 
@@ -406,7 +440,7 @@ describe("correlateWakaTime", () => {
     });
     mockWakaFindMany.mockResolvedValue([
       wakaRow("2026-06-20", [
-        { name: "unknown", total_seconds: 1800 },
+        { name: "random-project", total_seconds: 1800 },
         { name: ".pi", total_seconds: 900 },
       ]),
     ]);
@@ -424,7 +458,7 @@ describe("correlateWakaTime", () => {
     expect(result.matched[0].ticketId).toBe("misc-1");
     expect(result.matched[0].totalSeconds).toBe(2700);
     // Both original project names stay traceable instead of only the first hit.
-    expect(result.matched[0].repo).toBe(".pi, unknown");
+    expect(result.matched[0].repo).toBe(".pi, random-project");
   });
 
   it("merges same-day activity when a ticket has multiple linked repos", async () => {
