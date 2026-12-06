@@ -77,6 +77,9 @@ export function getAutoCreateOptionsFromEnv(): { thresholdSeconds: number; defau
   return { thresholdSeconds, defaultOwner };
 }
 
+// WakaTime/Wakapi's name for time without a project, normalized.
+const UNKNOWN_PROJECT = "unknown";
+
 /**
  * Normalize a project or repo name for matching.
  * For "owner/repo" format, extracts the repo segment.
@@ -350,6 +353,9 @@ export async function correlateWakaTime(
     const projects = (row.projectsJson as WakaBreakdown[]) ?? [];
     for (const proj of projects) {
       if (proj.total_seconds <= 0) continue;
+      // Wakapi reports time with no project (mostly browsing) as "unknown". It isn't a
+      // project, so it must not be matched, sent to the catch-all or auto-created (CON-97).
+      if (normalizeProjectName(proj.name) === UNKNOWN_PROJECT) continue;
 
       // An exact repo match takes precedence over legacy guesses. Substring
       // matching remains a fallback for projects without a recorded owner.
