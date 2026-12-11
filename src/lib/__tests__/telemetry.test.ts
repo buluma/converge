@@ -50,4 +50,22 @@ describe("trackFailure", () => {
 
     expect(mockCaptureException).not.toHaveBeenCalled();
   });
+
+  it("adds caller Sentry tags and fingerprint without overriding the event tag", async () => {
+    const { trackFailure } = await import("@/src/lib/telemetry");
+    const error = new Error("Redmine request failed (401)");
+
+    trackFailure({
+      event: "sync.job.failed",
+      error,
+      sentryTags: { job_type: "incremental", redmine_status: 401, telemetry_event: "ignored" },
+      fingerprint: ["sync.job.failed", "incremental", "401"],
+    });
+
+    expect(mockCaptureException).toHaveBeenCalledWith(error, {
+      tags: { job_type: "incremental", redmine_status: "401", telemetry_event: "sync.job.failed" },
+      extra: {},
+      fingerprint: ["sync.job.failed", "incremental", "401"],
+    });
+  });
 });

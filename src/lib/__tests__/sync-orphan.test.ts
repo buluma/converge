@@ -70,7 +70,10 @@ vi.mock("@/src/lib/env", () => ({
 vi.mock("@/src/lib/log", () => ({ logEvent: vi.fn() }));
 vi.mock("@/src/lib/event-bus", () => ({ emitEvent: vi.fn() }));
 vi.mock("@/src/lib/telemetry", () => ({ trackFailure: vi.fn() }));
-vi.mock("@/src/lib/redmine", () => ({ RedmineClient: vi.fn() }));
+vi.mock(import("@/src/lib/redmine"), async (importOriginal) => ({
+  ...await importOriginal(),
+  RedmineClient: vi.fn(),
+}));
 vi.mock("@/src/lib/activity-index", () => ({
   recordIssueActivityEvent: vi.fn(),
   recomputeIssueActivityIndex: vi.fn(),
