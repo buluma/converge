@@ -110,6 +110,28 @@ describe("useDashboardKeyboardShortcuts", () => {
     expect(router.push).toHaveBeenCalledWith("/ops");
   });
 
+  it.each([
+    ["ctrlKey"],
+    ["metaKey"],
+    ["altKey"],
+  ] as const)("leaves single-key shortcuts to the browser while %s is held", (modifier) => {
+    const params = baseParams({ aiAvailable: true });
+    const input = document.createElement("input");
+    params.searchInputRef.current = input;
+    const focus = vi.spyOn(input, "focus");
+    renderHook(() => useDashboardKeyboardShortcuts(params));
+
+    const events = ["r", "o", "g", "f", "a", "/", "?"].map((key) => fireKey(key, { [modifier]: true, cancelable: true }));
+
+    expect(events.some((event) => event.defaultPrevented)).toBe(false);
+    expect(params.onManualPull).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(params.resetFilters).not.toHaveBeenCalled();
+    expect(params.setAiSearchOpen).not.toHaveBeenCalled();
+    expect(params.setShowShortcutHelp).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+  });
+
   it("? toggles shortcut help", () => {
     const params = baseParams();
     renderHook(() => useDashboardKeyboardShortcuts(params));

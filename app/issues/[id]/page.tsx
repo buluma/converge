@@ -2,7 +2,7 @@
 
 import { isLocalOnlyIssue } from "@/src/lib/issue-shape";
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { OpsViewContext } from "@/src/components/OpsViewContext";
 import { useI18n } from "@/src/components/I18nProvider";
@@ -14,6 +14,7 @@ import { useInternalNotes } from "@/src/hooks/useInternalNotes";
 import { useIssueDetail, type Issue } from "@/src/hooks/useIssueDetail";
 import { useIssueEditDraft } from "@/src/hooks/useIssueEditDraft";
 import { useGithubLinkActions } from "@/src/hooks/useGithubLinkActions";
+import { useLocalIssueDelete } from "@/src/hooks/useLocalIssueDelete";
 import { AttachmentsSection } from "@/src/components/issue-detail/AttachmentsSection";
 import { GithubLinksSection, type GithubLinkCreatePayload } from "@/src/components/issue-detail/GithubLinksSection";
 import { IssueActivityTabs, type IssueActivityTab } from "@/src/components/issue-detail/IssueActivityTabs";
@@ -205,7 +206,6 @@ function IssueLoadingShell() {
 }
 
 export default function IssueDetailPage() {
-  const router = useRouter();
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const issueId = params.id;
@@ -279,6 +279,12 @@ export default function IssueDetailPage() {
     onSuccess: setActionInfo,
     onError: setActionError,
     t,
+  });
+
+  const { deleting: issueDeleting, deleteIssue: deleteLocalIssue } = useLocalIssueDelete({
+    issueId: issue?.id ?? issueId,
+    t,
+    onError: (message) => alert(message),
   });
 
   async function refreshIssueFromRedmine() {
@@ -515,15 +521,10 @@ export default function IssueDetailPage() {
               <button
                 type="button"
                 className="secondary-button issue-delete-button"
-                onClick={async () => {
+                disabled={issueDeleting}
+                onClick={() => {
                   if (!confirm(t("issues.actions.confirmDelete", { name: issue.subject }))) return;
-                  try {
-                    const res = await fetch(`/api/issues/local/${issue.id}`, { method: "DELETE" });
-                    if (!res.ok) throw new Error(t("issues.messages.noteFailed"));
-                    router.push("/");
-                  } catch (e) {
-                    alert(e instanceof Error ? e.message : t("issues.messages.noteFailed"));
-                  }
+                  void deleteLocalIssue();
                 }}
               >
                 {t("issues.actions.delete")}

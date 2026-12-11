@@ -109,6 +109,7 @@
       "githubLinked": "GitHub link added.",
       "ghLinkRemoved": "GitHub link removed.",
       "noteFailed": "Failed to add note",
+      "deleteFailed": "Failed to delete the issue.",
       "noteUpdateFailed": "Failed to update note",
       "noteUpdated": "Note updated.",
       "statusUpdated": "Status updated in Redmine.",
@@ -177,7 +178,8 @@
       "assignTo": "Assign to {name}",
       "select": "Select...",
       "postToRedmine": "Post to Redmine",
-      "confirmDeleteNote": "Are you sure you want to delete this internal note?"
+      "confirmDeleteNote": "Are you sure you want to delete this internal note?",
+      "confirmDelete": "Delete \"{name}\"? This cannot be undone."
     },
     "badges": {
       "local": "🟢 Local"

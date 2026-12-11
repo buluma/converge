@@ -57,6 +57,28 @@ export function useDashboardKeyboardShortcuts({
         return;
       }
 
+      // Leave browser and OS combos such as Ctrl/Cmd+R (reload) and Cmd+O
+      // alone: the single-key shortcuts below only fire without a modifier.
+      if (event.ctrlKey || event.metaKey) {
+        return;
+      }
+
+      const navigateTo = (id: string) => {
+        const el = document.getElementById(id);
+        if (el) {
+          event.preventDefault();
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      };
+
+      if (event.altKey) {
+        if (event.key === "1") navigateTo("summary-insights");
+        if (event.key === "2") navigateTo("ops-alerts");
+        if (event.key === "3") navigateTo("activity-feed");
+        if (event.key === "4") navigateTo("issue-queue");
+        return;
+      }
+
       if (event.key === "/") {
         event.preventDefault();
         searchInputRef.current?.focus();
@@ -97,21 +119,6 @@ export function useDashboardKeyboardShortcuts({
         event.preventDefault();
         setAiSearchOpen((current) => !current);
         return;
-      }
-
-      const navigateTo = (id: string) => {
-        const el = document.getElementById(id);
-        if (el) {
-          event.preventDefault();
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      };
-
-      if (event.altKey) {
-        if (event.key === "1") navigateTo("summary-insights");
-        if (event.key === "2") navigateTo("ops-alerts");
-        if (event.key === "3") navigateTo("activity-feed");
-        if (event.key === "4") navigateTo("issue-queue");
       }
     };
 

@@ -107,6 +107,7 @@
       "githubLinked": "Додано посилання на GitHub.",
       "githubRemoved": "Видалено посилання на GitHub.",
       "noteFailed": "Не вдалося додати нотатку",
+      "deleteFailed": "Не вдалося видалити задачу.",
       "statusUpdated": "Статус оновлено в Redmine.",
       "assigned": "Завдання призначено.",
       "timeLogged": "Запис часу додано.",
@@ -176,7 +177,8 @@
       "assignTo": "Призначити {name}",
       "select": "Вибрати...",
       "postToRedmine": "Надіслати до Redmine",
-      "confirmDeleteNote": "Are you sure you want to delete this internal note?"
+      "confirmDeleteNote": "Are you sure you want to delete this internal note?",
+      "confirmDelete": "Видалити «{name}»? Цю дію не можна скасувати."
     },
     "badges": {
       "local": "🟢 Локальне"
