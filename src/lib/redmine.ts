@@ -127,6 +127,28 @@ function redmineDate(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
 
+// A rate limit usually resets per second or minute, so the 300ms/600ms backoff
+// used for 5xx retried too soon and a full sync lost issues to repeated 429s.
+// Waits are capped so a large Retry-After cannot stall a request indefinitely.
+const RATE_LIMIT_BACKOFF_MS = 2000;
+const MAX_RETRY_AFTER_MS = 30_000;
+
+function retryDelayMs(res: Response, attempt: number): number {
+  if (res.status !== 429) {
+    return 300 * 2 ** (attempt - 1);
+  }
+  const retryAfter = res.headers.get("Retry-After")?.trim();
+  if (retryAfter) {
+    const ms = /^\d+$/.test(retryAfter)
+      ? Number(retryAfter) * 1000
+      : Date.parse(retryAfter) - Date.now();
+    if (Number.isFinite(ms)) {
+      return Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS);
+    }
+  }
+  return RATE_LIMIT_BACKOFF_MS * 2 ** (attempt - 1);
+}
+
 export class RedmineClient {
   private dispatcher: unknown | null = null;
   private dispatcherLoaded = false;
@@ -241,7 +263,7 @@ export class RedmineClient {
           const body = await res.text();
           const retryable = res.status >= 500 || res.status === 429;
           if (retryable && attempt < maxAttempts) {
-            await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** (attempt - 1)));
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs(res, attempt)));
             continue;
           }
           throw new RedmineError(res.status, body, parseRedmineErrors(body));

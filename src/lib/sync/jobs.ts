@@ -393,7 +393,9 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
         failedRemoteIssueIds.push(remoteId);
         logEvent("sync.job.issue_failed", { userId: job.userId, jobId, remoteIssueId: remoteId, error }, "warn");
         // A retry already has a durable entry. Save new failures before advancing the watermark.
-        if (isIncremental && !isRetry) {
+        // full_manual failures are queued too: the next incremental retries them even
+        // when they are no longer in its updated_on window.
+        if (!isRetry) {
           await prisma.incrementalSyncFailure.upsert({
             where: { userId_redmineBaseUrl_redmineIssueId: failureKey },
             create: failureKey,
