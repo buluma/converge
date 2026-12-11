@@ -14,6 +14,7 @@ import { useInternalNotes } from "@/src/hooks/useInternalNotes";
 import { useIssueDetail, type Issue } from "@/src/hooks/useIssueDetail";
 import { useIssueEditDraft } from "@/src/hooks/useIssueEditDraft";
 import { useGithubLinkActions } from "@/src/hooks/useGithubLinkActions";
+import { useLocalIssueDelete } from "@/src/hooks/useLocalIssueDelete";
 import { AttachmentsSection } from "@/src/components/issue-detail/AttachmentsSection";
 import { GithubLinksSection, type GithubLinkCreatePayload } from "@/src/components/issue-detail/GithubLinksSection";
 import { IssueActivityTabs, type IssueActivityTab } from "@/src/components/issue-detail/IssueActivityTabs";
@@ -280,6 +281,12 @@ export default function IssueDetailPage() {
     t,
   });
 
+  const { deleting: issueDeleting, deleteIssue: deleteLocalIssue } = useLocalIssueDelete({
+    issueId: issue?.id ?? issueId,
+    t,
+    onError: (message) => alert(message),
+  });
+
   async function refreshIssueFromRedmine() {
     setActionError(null);
     setActionInfo(null);
@@ -514,15 +521,10 @@ export default function IssueDetailPage() {
               <button
                 type="button"
                 className="secondary-button issue-delete-button"
-                onClick={async () => {
+                disabled={issueDeleting}
+                onClick={() => {
                   if (!confirm(t("issues.actions.confirmDelete", { name: issue.subject }))) return;
-                  try {
-                    const res = await fetch(`/api/issues/local/${issue.id}`, { method: "DELETE" });
-                    if (!res.ok) throw new Error(t("issues.messages.noteFailed"));
-                    window.location.href = "/";
-                  } catch (e) {
-                    alert(e instanceof Error ? e.message : t("issues.messages.noteFailed"));
-                  }
+                  void deleteLocalIssue();
                 }}
               >
                 {t("issues.actions.delete")}
