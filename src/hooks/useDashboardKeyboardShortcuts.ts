@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 export interface UseDashboardKeyboardShortcutsParams {
@@ -28,6 +29,8 @@ export function useDashboardKeyboardShortcuts({
   aiAvailable,
   setAiSearchOpen,
 }: UseDashboardKeyboardShortcutsParams) {
+  const router = useRouter();
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -74,13 +77,13 @@ export function useDashboardKeyboardShortcuts({
 
       if (event.key.toLowerCase() === "g") {
         event.preventDefault();
-        window.location.assign("/reports");
+        router.push("/reports");
         return;
       }
 
       if (event.key.toLowerCase() === "o") {
         event.preventDefault();
-        window.location.assign("/ops");
+        router.push("/ops");
         return;
       }
 
@@ -116,5 +119,5 @@ export function useDashboardKeyboardShortcuts({
     return () => window.removeEventListener("keydown", onKeyDown);
     // keyboard handlers intentionally bind to latest reactive state snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manualRefreshBusy, selectedIssueId, showShortcutHelp]);
+  }, [manualRefreshBusy, router, selectedIssueId, showShortcutHelp]);
 }

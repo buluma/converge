@@ -1,8 +1,12 @@
 import { renderHook } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import { createRef } from "react";
 
 import { useDashboardKeyboardShortcuts } from "@/src/hooks/useDashboardKeyboardShortcuts";
+
+const { router } = vi.hoisted(() => ({ router: { push: vi.fn() } }));
+
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 function fireKey(key: string, opts: Partial<KeyboardEventInit> & { target?: EventTarget } = {}) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, ...opts });
@@ -30,20 +34,8 @@ function baseParams(overrides: Partial<Parameters<typeof useDashboardKeyboardSho
 }
 
 describe("useDashboardKeyboardShortcuts", () => {
-  let assignSpy: ReturnType<typeof vi.fn>;
-  const originalLocation = window.location;
-
   beforeEach(() => {
-    assignSpy = vi.fn();
-    // @ts-expect-error -- test-only override of window.location.assign
-    delete window.location;
-    // @ts-expect-error -- test-only partial location
-    window.location = { ...originalLocation, assign: assignSpy };
-  });
-
-  afterEach(() => {
-    // @ts-expect-error -- test-only restore of window.location
-    window.location = originalLocation;
+    router.push.mockClear();
   });
 
   it("Escape closes shortcut help first if it's open", () => {
@@ -108,14 +100,14 @@ describe("useDashboardKeyboardShortcuts", () => {
     const params = baseParams();
     renderHook(() => useDashboardKeyboardShortcuts(params));
     fireKey("g");
-    expect(assignSpy).toHaveBeenCalledWith("/reports");
+    expect(router.push).toHaveBeenCalledWith("/reports");
   });
 
   it("o navigates to /ops", () => {
     const params = baseParams();
     renderHook(() => useDashboardKeyboardShortcuts(params));
     fireKey("o");
-    expect(assignSpy).toHaveBeenCalledWith("/ops");
+    expect(router.push).toHaveBeenCalledWith("/ops");
   });
 
   it("? toggles shortcut help", () => {

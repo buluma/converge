@@ -2,7 +2,7 @@
 
 import { isLocalOnlyIssue } from "@/src/lib/issue-shape";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { OpsViewContext } from "@/src/components/OpsViewContext";
 import { useI18n } from "@/src/components/I18nProvider";
@@ -205,6 +205,7 @@ function IssueLoadingShell() {
 }
 
 export default function IssueDetailPage() {
+  const router = useRouter();
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const issueId = params.id;
@@ -519,7 +520,7 @@ export default function IssueDetailPage() {
                   try {
                     const res = await fetch(`/api/issues/local/${issue.id}`, { method: "DELETE" });
                     if (!res.ok) throw new Error(t("issues.messages.noteFailed"));
-                    window.location.href = "/";
+                    router.push("/");
                   } catch (e) {
                     alert(e instanceof Error ? e.message : t("issues.messages.noteFailed"));
                   }
