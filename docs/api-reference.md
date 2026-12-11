@@ -268,7 +268,7 @@ Triggers full manual sync.
 
 ### GET /api/sync/status
 
-Returns sync state and latest job summary.
+Returns sync state and latest job summary, plus `redmineKeyRejected`: true when the latest finished sync failed with a Redmine 401 after the stored API key was last saved. Reconnecting on `/login` clears it.
 
 ### GET /api/sync/jobs
 

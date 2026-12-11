@@ -278,7 +278,9 @@
     "login": "Login",
     "logout": "Logout",
     "unauthorized": "Unauthorized",
-    "sessionExpired": "Session expired"
+    "sessionExpired": "Session expired",
+    "redmineKeyRejected": "Redmine rejected your API key, so Converge can't sync. Reconnect with a current key.",
+    "reconnect": "Reconnect"
   },
   "errors": {
     "notFound": "Not found",

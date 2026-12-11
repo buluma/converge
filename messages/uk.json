@@ -285,7 +285,9 @@
     "login": "Вхід",
     "logout": "Вихід",
     "unauthorized": "Не авторизовано",
-    "sessionExpired": "Сесія закінчилась"
+    "sessionExpired": "Сесія закінчилась",
+    "redmineKeyRejected": "Redmine відхилив ваш API-ключ, тому Converge не може синхронізуватися. Під'єднайтеся знову з чинним ключем.",
+    "reconnect": "Під'єднатися знову"
   },
   "errors": {
     "notFound": "Не знайдено",

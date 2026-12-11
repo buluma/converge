@@ -3,8 +3,11 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AppNav } from "@/src/components/AppNav";
 
+const { mockReplace, mockRefresh } = vi.hoisted(() => ({ mockReplace: vi.fn(), mockRefresh: vi.fn() }));
+
 vi.mock("next/navigation", () => ({
   usePathname: () => "/",
+  useRouter: () => ({ replace: mockReplace, refresh: mockRefresh }),
 }));
 
 vi.mock("next/link", () => ({
@@ -50,5 +53,22 @@ describe("AppNav mobile more sheet", () => {
       expect(screen.queryByRole("dialog", { name: "nav.tooltips.more" })).not.toBeInTheDocument();
       expect(more).toHaveFocus();
     });
+  });
+});
+
+describe("AppNav logout", () => {
+  it("ends the session and goes to the login page", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    vi.stubGlobal("fetch", fetchMock);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+
+    render(<AppNav />);
+    fireEvent.click(screen.getByRole("button", { name: "auth.logout" }));
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/login"));
+    expect(fetchMock).toHaveBeenCalledWith("/api/session/me", { method: "DELETE" });
+    expect(mockRefresh).toHaveBeenCalled();
   });
 });

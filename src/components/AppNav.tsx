@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { ThemeToggle } from "./ThemeToggle";
 import { useI18n } from "./I18nProvider";
@@ -28,12 +28,25 @@ const navItems: NavItem[] = [
 
 export function AppNav() {
   const pathname = usePathname();
+  const router = useRouter();
   const canViewOps = useContext(OpsViewContext);
   const visibleItems = navItems.filter((item) => item.href !== "/heimdall" || canViewOps);
   const [collapsed, setCollapsed] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const { t } = useI18n();
+
+  const logout = async () => {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/session/me", { method: "DELETE" });
+    } finally {
+      // Re-render the layout without the session (nav, offline account) on /login.
+      router.replace("/login");
+      router.refresh();
+    }
+  };
 
   // Load collapsed state from localStorage after mount
   useEffect(() => {
@@ -124,6 +137,15 @@ export function AppNav() {
         <div className="nav-footer">
           <ThemeToggle collapsed={mounted && collapsed} />
           <LanguageSwitcher />
+          <button
+            type="button"
+            className="nav-link nav-logout"
+            onClick={() => void logout()}
+            disabled={loggingOut}
+          >
+            <span className="nav-icon" aria-hidden="true">⎋</span>
+            <span className="nav-label">{t("auth.logout")}</span>
+          </button>
         </div>
       </nav>
 
@@ -263,6 +285,22 @@ export function AppNav() {
 
         .app-nav.collapsed .nav-footer {
           display: none;
+        }
+
+        .nav-logout {
+          width: 100%;
+          background: transparent;
+          border-top: none;
+          border-right: none;
+          border-bottom: none;
+          font: inherit;
+          cursor: pointer;
+          text-align: left;
+        }
+
+        .nav-logout:disabled {
+          cursor: wait;
+          opacity: 0.6;
         }
 
         .app-nav.collapsed .nav-group-label {
