@@ -10,6 +10,7 @@ import "./styles/issue-ui.css";
 import "./styles/theme-dark.css";
 import { ErrorLoggerProvider } from "@/src/components/ErrorLoggerProvider";
 import { OfflineBanner } from "@/src/components/OfflineBanner";
+import { RedmineKeyBanner } from "@/src/components/RedmineKeyBanner";
 import { SyncQueueInitializer } from "@/src/components/SyncQueueInitializer";
 import { ServiceWorkerRegistrar } from "@/src/components/ServiceWorkerRegistrar";
 import { OpsViewProvider } from "@/src/components/OpsViewContext";
@@ -97,6 +98,7 @@ export default async function RootLayout({
                     </div>
                   )}
                   <div className={isAuthenticated ? "main-content" : "main-content main-content--full"}>
+                    {isAuthenticated && <RedmineKeyBanner />}
                     {children}
                   </div>
                 </OpsViewProvider>

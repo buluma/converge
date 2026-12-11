@@ -279,7 +279,9 @@
     "login": "Teken in",
     "logout": "Teken uit",
     "unauthorized": "Ongemagtig",
-    "sessionExpired": "Sessie verstryk"
+    "sessionExpired": "Sessie verstryk",
+    "redmineKeyRejected": "Redmine het jou API-sleutel verwerp, dus kan Converge nie sinkroniseer nie. Koppel weer met 'n geldige sleutel.",
+    "reconnect": "Koppel weer"
   },
   "errors": {
     "notFound": "Nie gevind nie",

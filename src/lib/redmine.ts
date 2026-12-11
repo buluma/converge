@@ -87,9 +87,21 @@ export class RedmineError extends Error {
     public readonly body: string,
     public readonly errors: string[] = [],
   ) {
-    super(`Redmine request failed (${status})`);
+    super(redmineErrorMessage(status));
     this.name = "RedmineError";
   }
+}
+
+function redmineErrorMessage(status: number): string {
+  return `Redmine request failed (${status})`;
+}
+
+/**
+ * Whether a stored error message (e.g. SyncJob.error) is the one a RedmineError
+ * with this status produces. Sync jobs keep only the message, not the error.
+ */
+export function isRedmineErrorMessage(message: string | null | undefined, status: number): boolean {
+  return message === redmineErrorMessage(status);
 }
 
 export function isRedmineError(error: unknown): error is RedmineError {
