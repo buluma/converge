@@ -28,6 +28,10 @@ interface Metrics {
 
 export async function GET() {
   let status: HealthStatus = "ok";
+  // Only failures of Converge itself (database, scheduler) make the probe
+  // unhealthy. Redmine is an upstream: a rejected key or an outage is reported
+  // as degraded, but restarting or failing over Converge would not fix it.
+  let healthy = true;
 
   const checks: {
     database: CheckResult;
@@ -56,6 +60,7 @@ export async function GET() {
     await prisma.$queryRaw`SELECT 1`;
   } catch (error) {
     status = "degraded";
+    healthy = false;
     checks.database = { ok: false, error: errorMessage(error) };
   }
 
@@ -92,6 +97,7 @@ export async function GET() {
     checks.metrics = metrics;
   } catch (error) {
     status = "degraded";
+    healthy = false;
     checks.scheduler = {
       ok: false,
       staleRunningJobs: 0,
@@ -120,7 +126,7 @@ export async function GET() {
       environment: process.env.NODE_ENV ?? "development",
       checks,
     },
-    { status: status === "ok" ? 200 : 503 },
+    { status: healthy ? 200 : 503 },
   );
 }
 
