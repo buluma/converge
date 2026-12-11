@@ -66,7 +66,7 @@
     "remark-gfm": "^4.0.1",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-react": "^5.36.0",
-    "vue": "^3.5.46",
+    "vue": "^3.5.47",
     "web-push": "^4.0.0",
     "zod": "^4.6.7",
     "zustand": "^5.0.12"
