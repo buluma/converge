@@ -33,6 +33,10 @@ type FailureOptions = {
   durationMetricName?: string;
   durationMs?: number;
   durationUnit?: "millisecond" | "second" | "byte" | "none";
+  // Low-cardinality tags for the Sentry issue raised at error level.
+  sentryTags?: Record<string, unknown>;
+  // Groups repeats of the same failure into one Sentry issue.
+  fingerprint?: string[];
 };
 
 function normalize(value: unknown): unknown {
@@ -145,6 +149,8 @@ export function trackFailure(options: FailureOptions): void {
     durationMetricName,
     durationMs,
     durationUnit = "millisecond",
+    sentryTags = {},
+    fingerprint,
   } = options;
 
   const errorData =
@@ -164,9 +170,9 @@ export function trackFailure(options: FailureOptions): void {
   // rather than letting every one collapse into this function's frame.
   if (level === "error") {
     Sentry.captureException(error, {
-      tags: { telemetry_event: event },
+      tags: { ...toMetricTags(sentryTags), telemetry_event: event },
       extra: data,
-      fingerprint: error instanceof Error ? undefined : [event],
+      fingerprint: fingerprint ?? (error instanceof Error ? undefined : [event]),
     });
   }
 

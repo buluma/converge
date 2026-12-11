@@ -12,6 +12,7 @@ import { isRedmineError, RedmineClient } from "@/src/lib/redmine";
 import { syncEnumerationCatalog, syncStatusCatalog } from "@/src/lib/sync/catalog";
 import { asDate, asNumber, asObject, isUnchangedSinceLastSync } from "@/src/lib/sync/parsers";
 import { syncSingleIssue } from "@/src/lib/sync/single-issue";
+import { trackFailure } from "@/src/lib/telemetry";
 
 // A job's process holds this lease in LeaderLock for as long as the job runs,
 // renewing it well inside the TTL. A "running" job without a live lease was
@@ -593,11 +594,24 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
       full: false,
       incremental: false,
     });
-    logEvent("sync.job.failed", {
-      jobId,
-      userId: job.userId,
-      jobType: job.jobType,
-      error: message,
-    }, "error");
+    // Reported to Sentry, not only logged: a rejected Redmine key failed every
+    // poll for days without an alert. Repeats group by job type and status.
+    const redmineStatus = isRedmineError(error) ? error.status : null;
+    trackFailure({
+      event: "sync.job.failed",
+      error,
+      data: { jobId, userId: job.userId, jobType: job.jobType },
+      sentryTags: { job_type: job.jobType, redmine_status: redmineStatus ?? "none" },
+      fingerprint: [
+        "sync.job.failed",
+        job.jobType,
+        redmineStatus != null ? String(redmineStatus) : error instanceof Error ? error.name : "unknown",
+      ],
+      metricName: "sync_job_failed",
+      metricTags: {
+        job_type: job.jobType,
+        status_class: redmineStatus != null ? `${Math.floor(redmineStatus / 100)}xx` : "none",
+      },
+    });
   }
 }
