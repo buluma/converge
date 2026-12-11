@@ -350,6 +350,33 @@ describe("executeSyncJob isolates a single issue's failure", () => {
     expect(getIssueMock).toHaveBeenCalledTimes(expectedError === null ? 0 : 1);
   });
 
+  it("queues an issue that fails in a full_manual sync and clears it on the next incremental", async () => {
+    mockSyncJobFindUnique.mockResolvedValue({
+      id: JOB_ID, userId: USER_ID, jobType: "full_manual", status: "pending",
+    });
+    listIssuesMock.mockResolvedValue([remoteIssue]);
+    getIssueMock.mockRejectedValue(new RedmineError(429, "rate limited"));
+
+    await executeSyncJob(JOB_ID);
+
+    expect(pendingIssueIds).toEqual(new Set([remoteIssue.id]));
+
+    // The next incremental no longer lists the issue; only the queue brings it back.
+    mockSyncStateFindUnique.mockResolvedValue({ lastIncrementalSyncAt: new Date() });
+    mockSyncJobFindUnique.mockResolvedValue({
+      id: NEXT_JOB_ID, userId: USER_ID, jobType: "incremental", status: "pending",
+    });
+    listIssuesMock.mockResolvedValue([]);
+    getIssueMock.mockReset();
+    getIssueMock.mockResolvedValue({ issue: remoteIssue });
+
+    await executeSyncJob(NEXT_JOB_ID);
+
+    expect(getIssueMock).toHaveBeenCalledWith(remoteIssue.id, expect.any(Array));
+    expect(mockIssueUpsert).toHaveBeenCalledTimes(1);
+    expect(pendingIssueIds.size).toBe(0);
+  });
+
   it("retries a detail failure after the issue falls outside the updated_on window", async () => {
     listIssuesMock.mockImplementation(async (_scope, since?: Date) =>
       since && since > new Date(remoteIssue.updated_on) ? [] : [remoteIssue]

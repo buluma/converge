@@ -344,6 +344,91 @@ describe("RedmineClient", () => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 
+    function okUser() {
+      return new Response(JSON.stringify({ user: { id: 1, login: "me" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    async function callsAfter(ms: number, fetchMock: ReturnType<typeof vi.fn>) {
+      await vi.advanceTimersByTimeAsync(ms);
+      return fetchMock.mock.calls.length;
+    }
+
+    it("waits the Retry-After seconds on a 429 before retrying", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("rate limited", { status: 429, headers: { "Retry-After": "7" } }))
+        .mockResolvedValueOnce(okUser());
+      vi.stubGlobal("fetch", fetchMock);
+      vi.useFakeTimers();
+
+      const client = new RedmineClient("https://redmine.example.com", "apikey");
+      const resultPromise = client.getCurrentUser();
+
+      expect(await callsAfter(6_900, fetchMock)).toBe(1);
+      expect(await callsAfter(200, fetchMock)).toBe(2);
+      await expect(resultPromise).resolves.toEqual({ id: 1, login: "me" });
+    });
+
+    it("accepts Retry-After as an HTTP date", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-11T12:00:00Z"));
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response("rate limited", {
+            status: 429,
+            headers: { "Retry-After": "Fri, 11 Dec 2026 12:00:05 GMT" },
+          }),
+        )
+        .mockResolvedValueOnce(okUser());
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new RedmineClient("https://redmine.example.com", "apikey");
+      const resultPromise = client.getCurrentUser();
+
+      expect(await callsAfter(4_900, fetchMock)).toBe(1);
+      expect(await callsAfter(200, fetchMock)).toBe(2);
+      await resultPromise;
+    });
+
+    it("caps a long Retry-After at 30 seconds", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("rate limited", { status: 429, headers: { "Retry-After": "3600" } }))
+        .mockResolvedValueOnce(okUser());
+      vi.stubGlobal("fetch", fetchMock);
+      vi.useFakeTimers();
+
+      const client = new RedmineClient("https://redmine.example.com", "apikey");
+      const resultPromise = client.getCurrentUser();
+
+      expect(await callsAfter(29_900, fetchMock)).toBe(1);
+      expect(await callsAfter(200, fetchMock)).toBe(2);
+      await resultPromise;
+    });
+
+    it("backs off for seconds, not milliseconds, on a 429 without Retry-After", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("rate limited", { status: 429 }))
+        .mockResolvedValueOnce(new Response("rate limited", { status: 429 }))
+        .mockResolvedValueOnce(okUser());
+      vi.stubGlobal("fetch", fetchMock);
+      vi.useFakeTimers();
+
+      const client = new RedmineClient("https://redmine.example.com", "apikey");
+      const resultPromise = client.getCurrentUser();
+
+      expect(await callsAfter(1_900, fetchMock)).toBe(1);
+      expect(await callsAfter(200, fetchMock)).toBe(2);
+      expect(await callsAfter(3_800, fetchMock)).toBe(2);
+      expect(await callsAfter(300, fetchMock)).toBe(3);
+      await resultPromise;
+    });
+
     it("retries on an aborted (timed-out) request and succeeds on the next attempt", async () => {
       let call = 0;
       const fetchMock = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
