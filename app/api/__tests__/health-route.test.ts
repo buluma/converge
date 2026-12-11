@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 type HealthTestSetup = {
   dbError?: string;
   redmineMode?: "skipped" | "env_probe_ok" | "env_probe_error";
+  redmineError?: string;
+  schedulerError?: string;
 };
 
 async function loadRoute(setup: HealthTestSetup = {}) {
@@ -21,11 +23,13 @@ async function loadRoute(setup: HealthTestSetup = {}) {
     heartbeatAt: new Date("2026-02-26T00:00:00.000Z"),
     expiresAt: new Date("2026-02-26T00:01:00.000Z"),
   });
-  const count = vi.fn().mockResolvedValue(2);
+  const count = setup.schedulerError
+    ? vi.fn().mockRejectedValue(new Error(setup.schedulerError))
+    : vi.fn().mockResolvedValue(2);
 
   const getCurrentUser = vi.fn();
   if (setup.redmineMode === "env_probe_error") {
-    getCurrentUser.mockRejectedValue(new Error("redmine down"));
+    getCurrentUser.mockRejectedValue(new Error(setup.redmineError ?? "redmine down"));
   } else {
     getCurrentUser.mockResolvedValue({ login: "bot-user" });
   }
@@ -93,17 +97,51 @@ describe("GET /api/health", () => {
     expect(body.checks.database.error).toContain("db offline");
   });
 
-  it("returns degraded when redmine env probe fails", async () => {
+  it("reports a failed redmine env probe as degraded but stays healthy (200)", async () => {
     const { GET, redmineCtor, getCurrentUser } = await loadRoute({ redmineMode: "env_probe_error" });
     const response = await GET();
     const body = await response.json();
 
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(200);
     expect(body.status).toBe("degraded");
     expect(body.checks.redmine.mode).toBe("env_probe");
     expect(body.checks.redmine.ok).toBe(false);
     expect(body.checks.redmine.error).toContain("redmine down");
     expect(redmineCtor).toHaveBeenCalledTimes(1);
     expect(getCurrentUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays healthy when redmine rejects the API key (401)", async () => {
+    const { GET } = await loadRoute({
+      redmineMode: "env_probe_error",
+      redmineError: "Redmine request failed (401)",
+    });
+    const response = await GET();
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.checks.database.ok).toBe(true);
+    expect(body.checks.redmine.ok).toBe(false);
+    expect(body.checks.redmine.error).toContain("401");
+  });
+
+  it("returns 503 when the database fails even if redmine also fails", async () => {
+    const { GET } = await loadRoute({ dbError: "db offline", redmineMode: "env_probe_error" });
+    const response = await GET();
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body.status).toBe("degraded");
+    expect(body.checks.database.ok).toBe(false);
+    expect(body.checks.redmine.ok).toBe(false);
+  });
+
+  it("returns 503 when the scheduler check fails", async () => {
+    const { GET } = await loadRoute({ schedulerError: "lock table missing", redmineMode: "skipped" });
+    const response = await GET();
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body.checks.scheduler.ok).toBe(false);
   });
 });

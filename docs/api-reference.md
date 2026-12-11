@@ -377,7 +377,10 @@ Request body:
 
 ## GET /api/health
 
-System health probe.
+System health probe, used by the Docker healthcheck.
+
+- `status` is `ok` when every check passes and `degraded` when any fails.
+- The HTTP status is 503 only when the database or scheduler check fails. A failed Redmine probe (`checks.redmine.ok: false`, for example a revoked `REDMINE_API_KEY`) still returns 200, since restarting Converge would not fix it.
 
 ## Slack Integration
 
