@@ -2,6 +2,7 @@ import { prisma } from "@/src/lib/db";
 import { recordIssueActivityEvent, recomputeIssueActivityIndex } from "@/src/lib/activity-index";
 import type { RedmineClient } from "@/src/lib/redmine";
 import { MIN_HOURS_GROWTH } from "@/src/lib/correlation-constants";
+import { githubRepoExists } from "@/src/lib/github-repos";
 
 type WakaBreakdown = { name: string; total_seconds: number; percent: number; text: string };
 
@@ -204,6 +205,35 @@ function findMatch(
 }
 
 /**
+ * The WakaTime project names that findMatch() would place by substring but
+ * that are GitHub repos in their own right ("diffchecker-rs" is not a
+ * worktree of "diffchecker"). Those are left unmatched instead, so
+ * auto-create can give them their own ticket. A bare name is looked up under
+ * GITHUB_DEFAULT_OWNER, as auto-create would link it; with no owner set, or
+ * when GitHub can't answer, the substring match stands.
+ */
+async function findProjectsThatAreTheirOwnRepo(
+  projectNames: Iterable<string>,
+  index: Map<string, TicketMatch>
+): Promise<Set<string>> {
+  const defaultOwner = process.env.GITHUB_DEFAULT_OWNER?.trim();
+  const candidates = new Map<string, string>();
+  for (const name of projectNames) {
+    if (index.has(normalizeProjectName(name)) || !findMatch(name, index)) continue;
+    const repositoryFullName = name.includes("/") ? name : defaultOwner ? `${defaultOwner}/${name}` : null;
+    if (repositoryFullName) candidates.set(name, repositoryFullName);
+  }
+
+  const ownRepo = new Set<string>();
+  await Promise.all(
+    Array.from(candidates, async ([name, repositoryFullName]) => {
+      if (await githubRepoExists(repositoryFullName)) ownRepo.add(name);
+    })
+  );
+  return ownRepo;
+}
+
+/**
  * Look up the configured catch-all ("Misc / Unlinked") ticket, if any.
  * Returns null when no id is configured, or when the id doesn't resolve to
  * a real local ticket owned by this user (deleted, wrong user, typo'd env
@@ -351,6 +381,16 @@ export async function correlateWakaTime(
     totalSeconds: number;
   }>();
 
+  const activeProjectNames = new Set<string>();
+  for (const row of wakaRows) {
+    for (const proj of (row.projectsJson as WakaBreakdown[]) ?? []) {
+      if (proj.total_seconds > 0 && !IGNORED_PROJECTS.has(normalizeProjectName(proj.name))) {
+        activeProjectNames.add(proj.name);
+      }
+    }
+  }
+  const ownRepoProjects = await findProjectsThatAreTheirOwnRepo(activeProjectNames, index);
+
   for (const row of wakaRows) {
     const projects = (row.projectsJson as WakaBreakdown[]) ?? [];
     for (const proj of projects) {
@@ -366,7 +406,7 @@ export async function correlateWakaTime(
         verifiedOwners.get(key) ??
         index.get(normalizeProjectName(proj.name)) ??
         legacyOwners.get(key) ??
-        findMatch(proj.name, index) ??
+        (ownRepoProjects.has(proj.name) ? null : findMatch(proj.name, index)) ??
         (catchAllTicket
           ? { ticket: catchAllTicket, link: { id: "catchall", repositoryFullName: proj.name, url: "" } }
           : null);
