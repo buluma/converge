@@ -476,7 +476,9 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
     // of this set on its own.
     if (env.redmineSyncIssueScope === "assigned") {
       let checkedCount = 0;
+      let skippedUnchangedCount = 0;
       let recheckList: Awaited<ReturnType<RedmineClient["listIssuesByIds"]>> = [];
+      const recheckCachedUpdatedOn = new Map<number, Date | null>();
       try {
         const me = await client.getCurrentUser();
         const cachedMine = await prisma.issue.findMany({
@@ -486,8 +488,13 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
             assignedToId: me.id,
             redmineIssueId: { not: null },
           },
-          select: { redmineIssueId: true },
+          select: { redmineIssueId: true, updatedOnRemote: true },
         });
+        for (const { redmineIssueId, updatedOnRemote } of cachedMine) {
+          if (redmineIssueId != null) {
+            recheckCachedUpdatedOn.set(redmineIssueId, updatedOnRemote);
+          }
+        }
         const missingIds = cachedMine
           .map((i) => i.redmineIssueId)
           .filter((id): id is number => id != null && !seenRemoteIssueIds.has(id));
@@ -507,6 +514,20 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
           continue;
         }
         seenRemoteIssueIds.add(remoteId);
+
+        // Every cached issue still assigned to the user lands here on every
+        // tick (the scoped fetch only lists issues updated since the
+        // watermark), so skip the ones that haven't changed, as the main
+        // loop does. A reassignment bumps updated_on, so it is still caught.
+        // Incremental only, for the same pruning reason as the main loop.
+        if (
+          isIncremental &&
+          isUnchangedSinceLastSync(asDate(asObject(issueRaw).updated_on), recheckCachedUpdatedOn.get(remoteId))
+        ) {
+          skippedUnchangedCount += 1;
+          continue;
+        }
+
         await processIssue(remoteId);
       }
       if (checkedCount > 0) {
@@ -515,6 +536,7 @@ async function runClaimedSyncJob(job: { id: string; userId: string; jobType: str
           jobId,
           checkedCount,
           foundCount: recheckList.length,
+          skippedUnchangedCount,
         });
       }
     }
