@@ -70,6 +70,11 @@ vi.mock("@/src/lib/activity-index", () => ({
   recomputeIssueActivityIndex: vi.fn(),
 }));
 
+const { mockGithubRepoExists } = vi.hoisted(() => ({
+  mockGithubRepoExists: vi.fn(async (_repositoryFullName: string): Promise<boolean | null> => false),
+}));
+vi.mock("@/src/lib/github-repos", () => ({ githubRepoExists: mockGithubRepoExists }));
+
 import {
   normalizeProjectName,
   buildProjectTicketIndex,
@@ -1224,5 +1229,94 @@ describe("project-day ownership across tickets", () => {
     expect(mockTimeEntryCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ wakaTimeDate: "2026-09-13", wakaTimeProject: '["odysseus"]' }),
     });
+  });
+});
+
+describe("correlateWakaTime with a WakaTime project that is its own GitHub repo", () => {
+  const originalOwner = process.env.GITHUB_DEFAULT_OWNER;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.GITHUB_DEFAULT_OWNER = "buluma";
+    mockGithubRepoExists.mockImplementation(async () => false);
+    mockTimeEntryFindMany.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    if (originalOwner === undefined) delete process.env.GITHUB_DEFAULT_OWNER;
+    else process.env.GITHUB_DEFAULT_OWNER = originalOwner;
+  });
+
+  it("leaves a project unmatched when its name is a repo of its own, so it isn't filed under the repo it contains", async () => {
+    mockIssueFindMany.mockResolvedValue([localIssue("t1", 100, "diffchecker", ["buluma/diffchecker"])]);
+    mockWakaFindMany.mockResolvedValue([wakaRow("2026-11-10", [{ name: "diffchecker-rs", total_seconds: 7200 }])]);
+    mockGithubRepoExists.mockImplementation(async (name) => name === "buluma/diffchecker-rs");
+
+    const result = await correlateWakaTime(USER_ID, { start: "2026-11-10", end: "2026-11-10" });
+
+    expect(mockGithubRepoExists).toHaveBeenCalledWith("buluma/diffchecker-rs");
+    expect(result.matched).toHaveLength(0);
+    expect(result.unmatched.map((u) => u.project)).toEqual(["diffchecker-rs"]);
+  });
+
+  it("still substring-matches a worktree variant that is not a repo", async () => {
+    mockIssueFindMany.mockResolvedValue([localIssue("t1", 1, "Converge", ["buluma/redmine-dashboard"])]);
+    mockWakaFindMany.mockResolvedValue([
+      wakaRow("2026-11-10", [{ name: "redmine-dashboard-ui-polish", total_seconds: 7200 }]),
+    ]);
+
+    const result = await correlateWakaTime(USER_ID, { start: "2026-11-10", end: "2026-11-10" });
+
+    expect(mockGithubRepoExists).toHaveBeenCalledWith("buluma/redmine-dashboard-ui-polish");
+    expect(result.matched.map((m) => m.ticketId)).toEqual(["t1"]);
+  });
+
+  it("keeps the substring match when the lookup fails", async () => {
+    mockIssueFindMany.mockResolvedValue([localIssue("t1", 100, "diffchecker", ["buluma/diffchecker"])]);
+    mockWakaFindMany.mockResolvedValue([wakaRow("2026-11-10", [{ name: "diffchecker-rs", total_seconds: 7200 }])]);
+    mockGithubRepoExists.mockImplementation(async () => null);
+
+    const result = await correlateWakaTime(USER_ID, { start: "2026-11-10", end: "2026-11-10" });
+
+    expect(result.matched.map((m) => m.ticketId)).toEqual(["t1"]);
+  });
+
+  it("looks up an owner/repo WakaTime name as written, even with no default owner", async () => {
+    delete process.env.GITHUB_DEFAULT_OWNER;
+    mockIssueFindMany.mockResolvedValue([localIssue("t1", 100, "diffchecker", ["buluma/diffchecker"])]);
+    mockWakaFindMany.mockResolvedValue([
+      wakaRow("2026-11-10", [{ name: "buluma/diffchecker-rs", total_seconds: 7200 }]),
+    ]);
+    mockGithubRepoExists.mockImplementation(async (name) => name === "buluma/diffchecker-rs");
+
+    const result = await correlateWakaTime(USER_ID, { start: "2026-11-10", end: "2026-11-10" });
+
+    expect(result.matched).toHaveLength(0);
+    expect(result.unmatched.map((u) => u.project)).toEqual(["buluma/diffchecker-rs"]);
+  });
+
+  it("does not look up a bare name when no default owner is set", async () => {
+    delete process.env.GITHUB_DEFAULT_OWNER;
+    mockIssueFindMany.mockResolvedValue([localIssue("t1", 100, "diffchecker", ["buluma/diffchecker"])]);
+    mockWakaFindMany.mockResolvedValue([wakaRow("2026-11-10", [{ name: "diffchecker-rs", total_seconds: 7200 }])]);
+
+    const result = await correlateWakaTime(USER_ID, { start: "2026-11-10", end: "2026-11-10" });
+
+    expect(mockGithubRepoExists).not.toHaveBeenCalled();
+    expect(result.matched.map((m) => m.ticketId)).toEqual(["t1"]);
+  });
+
+  it("does not look up names that match exactly or match nothing", async () => {
+    mockIssueFindMany.mockResolvedValue([localIssue("t1", 100, "diffchecker", ["buluma/diffchecker"])]);
+    mockWakaFindMany.mockResolvedValue([
+      wakaRow("2026-11-10", [
+        { name: "diffchecker", total_seconds: 3600 },
+        { name: "something-else", total_seconds: 3600 },
+      ]),
+    ]);
+
+    await correlateWakaTime(USER_ID, { start: "2026-11-10", end: "2026-11-10" });
+
+    expect(mockGithubRepoExists).not.toHaveBeenCalled();
   });
 });
