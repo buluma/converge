@@ -1,8 +1,9 @@
 "use client";
 
-import type { RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 
 import { useI18n } from "@/src/components/I18nProvider";
+import { FtsSearch } from "@/src/components/FtsSearch";
 import { SavedViewsPanel } from "@/src/components/SavedViewsPanel";
 import { AdvancedFilters, type FilterState } from "@/src/components/AdvancedFilters";
 import type { SavedView, StatusCatalog } from "@/src/types/dashboard";
@@ -30,7 +31,7 @@ interface DashboardFiltersPanelProps {
   onApplySavedView: (view: SavedView) => void;
   onDeleteSavedView: (viewId: string) => void;
   onReorderSavedViews: (viewIds: string[]) => void;
-  onSaveCurrentView: () => void;
+  onSaveCurrentView: (name: string) => void;
   onSaveViewChanges: () => void;
   onRevertSavedView: () => void;
   viewDraftName: string;
@@ -38,7 +39,11 @@ interface DashboardFiltersPanelProps {
   aiSearchOpen: boolean;
   aiAvailable: boolean;
   onToggleAiSearch: () => void;
-  onOpenFtsSearch: () => void;
+  project: ReactNode;
+  presets: ReactNode;
+  onResetFilters: () => void;
+  onSelectResult: (id: string | number) => void;
+  extraFilters: { key: string; label: string; remove: () => void }[];
   advancedFilters?: FilterState;
   onAdvancedFiltersChange?: (filters: FilterState) => void;
   onClearAdvancedFilters?: () => void;
@@ -74,15 +79,21 @@ export function DashboardFiltersPanel({
   aiSearchOpen,
   aiAvailable,
   onToggleAiSearch,
-  onOpenFtsSearch,
+  project, presets, onResetFilters, onSelectResult, extraFilters,
   advancedFilters = { search: "", statusIds: [], priorityIds: [], assignedToMe: false, hasGithubLinks: false, hasAttachments: false },
   onAdvancedFiltersChange = () => undefined,
   onClearAdvancedFilters = () => undefined,
   advancedPriorities = [],
 }: DashboardFiltersPanelProps) {
   const { t } = useI18n();
-  const activeFilters: { key: string; label: string; remove: () => void }[] = [];
-  if (statusFilter) activeFilters.push({ key: "status", label: `${t("filters.status")}: ${statusFilter}`, remove: () => onStatusFilterChange("") });
+  const [expanded, setExpanded] = useState(false);
+  const buckets: Record<string, string> = {
+    "@attention": t("queue.needsAttention", "Needs attention"), "@completed": t("metrics.completedLabel", "Completed"),
+    "@progress": t("metrics.inProgressLabel", "In progress"), "@stale": t("filters.staleBucket", "Stale"),
+    Open: t("metrics.openLabel", "Open"), Overdue: t("metrics.overdueLabel", "Overdue"), Blocked: t("metrics.blockedLabel", "Blocked"),
+  };
+  const activeFilters: { key: string; label: string; remove: () => void }[] = [...extraFilters];
+  if (statusFilter) activeFilters.push({ key: "status", label: `${t("filters.status")}: ${buckets[statusFilter] ?? statusFilter}`, remove: () => onStatusFilterChange("") });
   if (priorityFilter) activeFilters.push({ key: "priority", label: `${t("filters.priority")}: ${priorityFilter}`, remove: () => onPriorityFilterChange("") });
   if (search) activeFilters.push({ key: "search", label: `${t("filters.search")}: ${search}`, remove: () => onSearchChange("") });
   if (advancedFilters.statusIds.length > 0) activeFilters.push({ key: "advanced-status", label: `${t("filters.status")}: ${advancedFilters.statusIds.length}`, remove: () => onAdvancedFiltersChange({ ...advancedFilters, statusIds: [] }) });
@@ -94,11 +105,17 @@ export function DashboardFiltersPanel({
 
   return (
     <section className="card filters-panel">
-      <div className="filters-grid home-filters-grid">
+      <div className="filters-grid home-filters-grid" data-expanded={expanded}>
+        <button type="button" className="mobile-filters" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          {expanded ? t("filters.hideFilters", "Hide filters") : t("filters.showFilters", "Show filters")}
+        </button>
         <label className="filter-field">
           {t('filters.status')}
           <select value={statusFilter} onChange={(e) => { onStatusFilterChange(e.target.value); onResetPage(); }}>
             <option value="">{t('filters.allStatuses')}</option>
+            {statusFilter && !statuses.some(status => status.name === statusFilter) && (
+              <option value={statusFilter}>{buckets[statusFilter] ?? statusFilter}</option>
+            )}
             {statuses.map((s) => (
               <option key={s.id} value={s.name}>
                 {s.name}
@@ -129,15 +146,20 @@ export function DashboardFiltersPanel({
           </select>
         </label>
 
-        <label className="filter-field search-field">
-          {t('filters.search')}
-          <input
-            ref={searchInputRef}
-            placeholder={t('filters.searchPlaceholder')}
-            value={search}
-            onChange={(e) => { onSearchChange(e.target.value); onResetPage(); }}
-          />
-        </label>
+        {project}
+        {searchMode === "fts" ? (
+          <FtsSearch inputRef={searchInputRef} onSelect={result => onSelectResult(result.redmineIssueId ?? result.id)} />
+        ) : (
+          <label className="filter-field search-field">
+            {t('filters.search')}
+            <input
+              ref={searchInputRef}
+              placeholder={t('filters.searchPlaceholder')}
+              value={search}
+              onChange={(e) => { onSearchChange(e.target.value); onResetPage(); }}
+            />
+          </label>
+        )}
 
         <label className="filter-field">
           {t('filters.searchSource')}
@@ -146,18 +168,43 @@ export function DashboardFiltersPanel({
             <option value="hybrid">{t('filters.sourceHybrid')}</option>
             <option value="fts">{t('filters.sourceFts')}</option>
           </select>
-          <span className="muted">{t('filters.mode' + (searchMode === "local" ? "Local" : searchMode === "fts" ? "Fts" : "Hybrid"))}</span>
         </label>
       </div>
 
-      <AdvancedFilters
-        filters={advancedFilters}
-        onChange={(next) => { onAdvancedFiltersChange(next); onResetPage(); }}
-        statuses={statuses}
-        priorities={advancedPriorities}
-        onClear={onClearAdvancedFilters}
-      />
+      <div className="filter-actions" data-expanded={expanded}>
+        <AdvancedFilters
+          filters={advancedFilters}
+          onChange={(next) => { onAdvancedFiltersChange(next); onResetPage(); }}
+          statuses={statuses}
+          priorities={advancedPriorities}
+          onClear={onClearAdvancedFilters}
+        />
 
+        <button type="button" aria-pressed={aiSearchOpen} onClick={onToggleAiSearch} disabled={!aiAvailable}>{t('ai.askAI')}</button>
+        <button type="button" onClick={onResetFilters}>{t("hero.resetFilters")}</button>
+        <details className="views-menu">
+          <summary>{t("savedViews.title")}{activeViewDirty ? " •" : ""}</summary>
+          <div className="views-content">
+            <SavedViewsPanel
+              savedViews={savedViews}
+              activeViewId={activeViewId}
+              activeViewDirty={activeViewDirty}
+              onApply={(view) => onApplySavedView(view as SavedView)}
+              onDelete={onDeleteSavedView}
+              onReorder={onReorderSavedViews}
+              onSave={(name) => {
+                setViewDraftName(name);
+                onSaveCurrentView(name);
+              }}
+              onSaveChanges={onSaveViewChanges}
+              onRevert={onRevertSavedView}
+              viewDraftName={viewDraftName}
+              setViewDraftName={setViewDraftName}
+            />
+            {presets}
+          </div>
+        </details>
+      </div>
       {activeFilters.length > 0 && (
         <div className="active-filter-summary" aria-label={t("filters.active", "Active filters")}>
           <span className="muted">{t("filters.active", "Active filters")}:</span>
@@ -166,46 +213,9 @@ export function DashboardFiltersPanel({
               {filter.label} <span aria-hidden="true">×</span>
             </button>
           ))}
-          <button type="button" className="link-button active-filter-clear" onClick={() => { onStatusFilterChange(""); onPriorityFilterChange(""); onSearchChange(""); onClearAdvancedFilters(); onResetPage(); }}>
-            {t("common.clearFilters", "Clear all")}
-          </button>
         </div>
       )}
 
-      <SavedViewsPanel
-        savedViews={savedViews}
-        activeViewId={activeViewId}
-        activeViewDirty={activeViewDirty}
-        onApply={(view) => onApplySavedView(view as SavedView)}
-        onDelete={onDeleteSavedView}
-        onReorder={onReorderSavedViews}
-        onSave={(name) => {
-          setViewDraftName(name);
-          onSaveCurrentView();
-        }}
-        onSaveChanges={onSaveViewChanges}
-        onRevert={onRevertSavedView}
-        viewDraftName={viewDraftName}
-        setViewDraftName={setViewDraftName}
-      />
-
-      <div className="home-filters-footer">
-        <button
-          type="button"
-          className={`ai-toggle ${aiSearchOpen ? "active" : ""}`}
-          onClick={onToggleAiSearch}
-          disabled={!aiAvailable}
-        >
-          🤖 {t('ai.askAI')} {aiAvailable ? "" : `(${t('ai.statusOffline')})`}
-        </button>
-        <button
-          type="button"
-          className="secondary-button"
-          onClick={onOpenFtsSearch}
-        >
-          🔍 {t('filters.sourceFts')}
-        </button>
-      </div>
     </section>
   );
 }

@@ -351,7 +351,15 @@
     "aiInsightsOne": "Створено 1 інформацію ШІ",
     "aiInsightsMany": "{count} Згенеровано AI",
     "expandAll": "All metrics",
-    "collapseAll": "Show less"
+    "collapseAll": "Show less",
+    "inProgressLabel": "У роботі",
+    "overdueLabel": "Прострочено",
+    "staleLabel": "Без руху · 3д+",
+    "completedLabel": "Завершено",
+    "scope": "Метрики охоплюють {visible} задач до фільтра за статусом · завантажено {loaded} з {total}",
+    "scopeNarrow": "Уточніть пошук, щоб побачити інші збіги",
+    "dueSoonInfo": "Незабаром термін: {count}",
+    "completionInfo": "{completion}% завершено за статусом · {progress}% середній заявлений прогрес"
   },
   "filters": {
     "status": "Статус",
@@ -374,14 +382,19 @@
     "modeHybrid": "Гібрид",
     "aiSearchBtn": "🤖 Пошук ШІ",
     "ftsSearchBtn": "🔍 Повнотекстовий пошук",
-    "ftsClose": "Закрити"
+    "ftsClose": "Закрити",
+    "staleBucket": "Без руху",
+    "showFilters": "Показати фільтри",
+    "hideFilters": "Сховати фільтри",
+    "aiSearch": "ШІ-пошук"
   },
   "insights": {
     "statusMixTitle": "Мікс статусу",
     "statusMixDesc": "Натисніть статус, щоб швидко відфільтрувати.",
     "noStatusData": "Даних про стан ще немає.",
     "priorityMixTitle": "Пріоритетний мікс",
-    "noPriorityData": "Пріоритетних даних ще немає."
+    "noPriorityData": "Пріоритетних даних ще немає.",
+    "statusAndPriority": "Статус і пріоритет"
   },
   "collapsible": {
     "collapse": "Згорнути",
@@ -441,7 +454,22 @@
     "bulkHint": "Select issues to bulk-edit.",
     "queue.colActivity": "Activity",
     "assignedToMeOn": "👤 Assigned to Me",
-    "assignedToMeOff": "👤 Not Assigned to Me"
+    "assignedToMeOff": "👤 Not Assigned to Me",
+    "collapse": "Згорнути",
+    "expand": "Розгорнути",
+    "myWork": "Мої задачі",
+    "needsAttention": "Потребує уваги",
+    "favorites": "Обране",
+    "rowDensity": "Щільність рядків",
+    "densityCompact": "Компактно",
+    "densityComfortable": "Просторо",
+    "colOwner": "Виконавець",
+    "dueLabelOverdue": "Прострочено на {count} д",
+    "dueLabelToday": "Сьогодні",
+    "dueLabelTomorrow": "Завтра",
+    "dueLabelInDays": "Через {count} дн.",
+    "reportedProgress": "Заявлений прогрес",
+    "reportedProgressHint": "Заявлений прогрес не залежить від статусу"
   },
   "pagination": {
     "pageInfo": "Сторінка {current} з {max}",
@@ -1164,7 +1192,10 @@
     "placeholder": "напр. Заблоковано + Високий пріоритет",
     "noViews": "Немає збережених видів.",
     "reorder": "Пере порядкувати",
-    "done": "Готово"
+    "done": "Готово",
+    "sessionPresets": "Пресети сеансу",
+    "presetName": "Назва пресету",
+    "saveForSession": "Зберегти на сеанс"
   },
   "recurringTickets": {
     "title": "Recurring Tickets",
@@ -1239,5 +1270,16 @@
     "colError": "Last Error",
     "projectIdPlaceholder": "Leave blank to derive from Parent Issue ID",
     "projectIdHint": "Optional — if left blank, looked up from the Parent Issue's own Redmine project on save."
+  },
+  "commands": {
+    "title": "Команди",
+    "find": "Знайти команду",
+    "placeholder": "Пошук дій і збережених подань",
+    "none": "Немає відповідних команд",
+    "newIssue": "Нова задача",
+    "resetFilters": "Скинути фільтри",
+    "shortcuts": "Комбінації клавіш",
+    "reports": "Звіти",
+    "view": "Подання"
   }
 }

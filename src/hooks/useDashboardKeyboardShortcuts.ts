@@ -6,7 +6,8 @@ import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "r
 export interface UseDashboardKeyboardShortcutsParams {
   showShortcutHelp: boolean;
   setShowShortcutHelp: Dispatch<SetStateAction<boolean>>;
-  selectedIssueId: number | null;
+  selectedIssueId: number | string | null;
+  onOpenCommands: () => void;
   setSelectedIssueId: (id: number | null) => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
   resetFilters: () => void;
@@ -16,8 +17,9 @@ export interface UseDashboardKeyboardShortcutsParams {
   setAiSearchOpen: Dispatch<SetStateAction<boolean>>;
 }
 
-/** Global dashboard keyboard shortcuts: /, f, r, g, o, ?, a, Alt+1-4, Escape. */
+/** Global dashboard keyboard shortcuts: Ctrl/Cmd+K, /, f, r, g, o, ?, a, Alt+1-4, Escape. */
 export function useDashboardKeyboardShortcuts({
+  onOpenCommands,
   showShortcutHelp,
   setShowShortcutHelp,
   selectedIssueId,
@@ -53,6 +55,20 @@ export function useDashboardKeyboardShortcuts({
         return;
       }
 
+      // The shortcut help is itself a modal dialog, so its "?" toggle has to
+      // run before the open-dialog guard below or it could never close.
+      if (event.key === "?" && showShortcutHelp && !inTypingField) {
+        event.preventDefault();
+        setShowShortcutHelp(false);
+        return;
+      }
+
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        onOpenCommands();
+        return;
+      }
       if (inTypingField) {
         return;
       }
@@ -67,6 +83,7 @@ export function useDashboardKeyboardShortcuts({
         const el = document.getElementById(id);
         if (el) {
           event.preventDefault();
+          if (el instanceof HTMLDetailsElement) el.open = true;
           el.scrollIntoView({ behavior: "smooth", block: "start" });
         }
       };

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  dueInDays,
   issueDisplayId,
   issueNumericId as toIssueNumericId,
   issueRouteId,
@@ -19,7 +20,7 @@ import { useI18n } from "@/src/components/I18nProvider";
 import type { ColumnKey } from "@/src/components/ColumnPicker";
 
 export interface IssueQueueRowCallbacks {
-  onSelect: (issueId: number) => void;
+  onSelect: (issueId: number | string) => void;
   onOpenInNewTab: (issue: Issue) => void;
   onPrefetch: (routeId: string) => void;
   onToggleSelection: (issueNumericId: number) => void;
@@ -62,6 +63,13 @@ export function IssueQueueRow({
   const urgency = issueUrgency(issue);
   const activityTimestamp = latestIssueActivityTimestamp(issue);
   const issueNumericId = toIssueNumericId(issue.redmineIssueId);
+  const routeId = issueNumericId ?? issue.id;
+  const days = hasMounted ? dueInDays(issue.dueDate) : null;
+  const dueLabel = days === null || urgency === "done" ? null
+    : days < 0 ? t("queue.dueLabelOverdue", { count: -days }, "{count}d overdue")
+    : days === 0 ? t("queue.dueLabelToday", "Today") : days === 1 ? t("queue.dueLabelTomorrow", "Tomorrow")
+    : days <= 7 ? t("queue.dueLabelInDays", { count: days }, "In {count} days") : null;
+  const owner = issue.assignedToName?.trim();
   const selectableStatuses =
     allowedStatusIds && allowedStatusIds.length > 0
       ? statuses.filter((s) => allowedStatusIds.includes(s.id))
@@ -90,13 +98,23 @@ export function IssueQueueRow({
       className={`issue-row ${selected ? "selected" : ""}`}
       tabIndex={0}
       onMouseEnter={() => onPrefetch(issueRouteId(issue))}
+      onKeyDownCapture={event => {
+        if ((event.target as HTMLElement).closest("select,input")) return;
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        const row = event.currentTarget;
+        const next = event.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+        if (next instanceof HTMLElement) {
+          event.preventDefault();
+          next.focus();
+        }
+      }}
       onKeyDown={(event) => {
         const target = event.target as HTMLElement;
         if (["INPUT", "SELECT", "TEXTAREA", "BUTTON", "A"].includes(target.tagName)) return;
         if (event.key === "Enter") {
           event.preventDefault();
           if (event.shiftKey) onOpenInNewTab(issue);
-          else if (issueNumericId !== null) onSelect(issueNumericId);
+          else onSelect(routeId);
         } else if (event.key === " ") {
           event.preventDefault();
           if (issueNumericId !== null) onToggleSelection(issueNumericId);
@@ -114,11 +132,8 @@ export function IssueQueueRow({
           disabled={!issueNumericId}
         />
       </td>
-      <td className="drag-handle" title="Drag to reorder">
-        ⋮⋮
-      </td>
-      <td onClick={(e) => e.stopPropagation()}>
-        {redmineIssueUrl(issue) ? (
+      <td className="issue-source" title={issueNumericId ? "Redmine" : "Local"}>
+        {issueNumericId && redmineIssueUrl(issue) ? (
           <a
             className="redmine-issue-link compact"
             href={redmineIssueUrl(issue) ?? undefined}
@@ -128,22 +143,19 @@ export function IssueQueueRow({
             {issueDisplayId(issue)}
           </a>
         ) : (
-          <span>{issueDisplayId(issue)}</span>
+          <span className="redmine-issue-link compact">{issueDisplayId(issue)}</span>
         )}
       </td>
-      <td
-        onMouseEnter={(e) => onHoverEnter(issue, e.currentTarget)}
-        onMouseLeave={onHoverLeave}
-        onFocus={(e) => onHoverEnter(issue, e.currentTarget)}
-        onBlur={onHoverLeave}
-      >
+      <td>
         <div className="subject-cell">
           <button
             type="button"
             className="issue-subject-button"
-            title={issue.subject}
-            onClick={() => issueNumericId !== null && onSelect(issueNumericId)}
-            disabled={issueNumericId === null}
+            onMouseEnter={event => onHoverEnter(issue, event.currentTarget)}
+            onMouseLeave={onHoverLeave}
+            onFocus={event => onHoverEnter(issue, event.currentTarget)}
+            onBlur={onHoverLeave}
+            onClick={() => { onHoverLeave(); onSelect(routeId); }}
             aria-label={`Open ${issueDisplayId(issue)} ${issue.subject}`}
             onKeyDown={(event) => {
               if (event.key === "Enter" && event.shiftKey) {
@@ -151,7 +163,7 @@ export function IssueQueueRow({
                 onOpenInNewTab(issue);
               } else if (event.key === "Enter") {
                 event.preventDefault();
-                if (issueNumericId !== null) onSelect(issueNumericId);
+                onSelect(routeId);
               } else if (event.key === " ") {
                 event.preventDefault();
                 if (issueNumericId !== null) onToggleSelection(issueNumericId);
@@ -161,7 +173,11 @@ export function IssueQueueRow({
             {issue.subject}
           </button>
           {issue.githubLinks.length > 0 && (
-            <span className="subject-meta">GH: {issue.githubLinks.length} link(s)</span>
+            <span className="subject-meta" title="GitHub links">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-label="GitHub links">
+                <path d="M8 21v-3c-4 1-4-2-6-2m14 5v-4c0-1-.5-2-1-2 4-.5 6-2 6-6 0-2-1-3-2-4l-.2-3-4 2a14 14 0 0 0-6 0L5 2v3C4 6 3 7 3 9c0 4 2 5.5 6 6-.6.6-1 1.5-1 3" />
+              </svg> {issue.githubLinks.length}
+            </span>
           )}
           {issue.attachments.length > 0 && (
             <span className="subject-meta">Attachments: {issue.attachments.length}</span>
@@ -169,15 +185,25 @@ export function IssueQueueRow({
           {issue.relations.length > 0 && (
             <span className="subject-meta">Relations: {issue.relations.length}</span>
           )}
-          <span className={`urgency-pill ${urgency}`} aria-label={`Urgency: ${urgency}`}>
-            {urgency}
-          </span>
+          {/* Keep the overdue/soon signal visible when the Due column is hidden. */}
+          {!visibleColumns.has("due") && dueLabel && (urgency === "overdue" || urgency === "soon") && (
+            <span className={`urgency-pill ${urgency}`}>{dueLabel}</span>
+          )}
         </div>
+      </td>
+      <td>
+        {owner ? (
+          <span className="owner" title={owner}>
+            <span aria-hidden="true">{owner.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()}</span>
+            <span className="sr-only">{owner}</span>
+          </span>
+        ) : "—"}
       </td>
       <td onClick={(e) => e.stopPropagation()}>
         <div className="status-cell">
           <select
             className="status-select"
+            data-tone={isDoneStatus(issue.statusName) ? "done" : isBlockedStatus(issue.statusName) ? "blocked" : isInProgressStatus(issue.statusName) ? "progress" : "open"}
             value={issue.statusId}
             onChange={(e) => onStatusChange(issue, Number(e.target.value))}
             onFocus={() => {
@@ -187,6 +213,9 @@ export function IssueQueueRow({
             aria-busy={statusUpdating}
             aria-label={statusUpdating ? `Saving status for ${issueDisplayId(issue)}` : `Status for ${issueDisplayId(issue)}`}
           >
+            {!selectableStatuses.some(status => status.id === issue.statusId) && (
+              <option disabled hidden value={issue.statusId}>{issue.statusName}</option>
+            )}
             {selectableStatuses.map((status) => (
               <option key={status.id} value={status.id}>
                 {status.name}
@@ -221,17 +250,23 @@ export function IssueQueueRow({
       {visibleColumns.has("due") && (
         <td className={urgency === "overdue" ? "due-overdue" : urgency === "soon" ? "due-soon" : ""}>
           {issue.dueDate ? (
-            <span className={`due-badge ${urgency}`}>
-              {new Date(issue.dueDate).toLocaleDateString()}
-              {urgency === "overdue" && <span aria-hidden="true"> ⚠️</span>}
-              {urgency === "soon" && <span aria-hidden="true"> ⏰</span>}
-            </span>
+            <time className={`due-badge ${urgency}`} dateTime={issue.dueDate} title={new Date(issue.dueDate).toLocaleDateString()}>
+              {dueLabel ?? new Date(issue.dueDate).toLocaleDateString()}
+            </time>
           ) : (
             "-"
           )}
         </td>
       )}
-      {visibleColumns.has("progress") && <td>{issue.doneRatio ?? 0}%</td>}
+      {visibleColumns.has("progress") && (
+        <td title={t("queue.reportedProgressHint", "Reported progress is independent of status")}>
+          {issue.doneRatio == null ? "—" : (
+            <span className="reported-progress">
+              <progress max={100} value={issue.doneRatio} aria-label={t("queue.reportedProgress", "Reported progress")} />{issue.doneRatio}%
+            </span>
+          )}
+        </td>
+      )}
       {visibleColumns.has("updated") && (
         <td>
           <time dateTime={activityTimestamp} title={activityLabel}>

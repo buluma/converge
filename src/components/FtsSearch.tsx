@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type RefObject } from "react";
 import { useRouter } from "next/navigation";
 
 interface SearchResult {
@@ -30,10 +30,11 @@ interface SearchResponse {
 }
 
 interface FtsSearchProps {
+  inputRef?: RefObject<HTMLInputElement | null>;
   onSelect?: (result: SearchResult) => void;
 }
 
-export function FtsSearch({ onSelect }: FtsSearchProps) {
+export function FtsSearch({ onSelect, inputRef }: FtsSearchProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState<{ query: string; results: SearchResult[]; total: number } | null>(null);
@@ -89,6 +90,8 @@ export function FtsSearch({ onSelect }: FtsSearchProps) {
     <div className="fts-search">
       <div className="fts-search-input-wrap">
         <input
+          ref={inputRef}
+          aria-label="Full-text issue search"
           type="text"
           placeholder="Search issues..."
           value={query}
@@ -107,29 +110,27 @@ export function FtsSearch({ onSelect }: FtsSearchProps) {
           </div>
           <ul className="fts-search-results">
             {results.map((result) => (
-              <li
-                key={result.id}
-                className="fts-search-result"
-                onClick={() => handleSelect(result)}
-              >
-                <div className="fts-result-main">
-                  <span className="fts-result-id">
-                    {result.redmineIssueId ? `#${result.redmineIssueId}` : result.source}
+              <li key={result.id}>
+                <button type="button" className="fts-search-result" onClick={() => handleSelect(result)}>
+                  <span className="fts-result-main">
+                    <span className="fts-result-id">
+                      {result.redmineIssueId ? `#${result.redmineIssueId}` : result.source}
+                    </span>
+                    <span className="fts-result-subject">{result.subject}</span>
                   </span>
-                  <span className="fts-result-subject">{result.subject}</span>
-                </div>
-                <div className="fts-result-meta">
-                  {result.projectName && <span className="meta-project">{result.projectName}</span>}
-                  <span className={`meta-status ${getStatusColor(result.statusName)}`}>
-                    {result.statusName}
+                  <span className="fts-result-meta">
+                    {result.projectName && <span className="meta-project">{result.projectName}</span>}
+                    <span className={`meta-status ${getStatusColor(result.statusName)}`}>
+                      {result.statusName}
+                    </span>
+                    {result.assignedToName && (
+                      <span className="meta-assignee">→ {result.assignedToName}</span>
+                    )}
+                    {result.dueDate && (
+                      <span className="meta-due">📅 {new Date(result.dueDate).toLocaleDateString("en-GB")}</span>
+                    )}
                   </span>
-                  {result.assignedToName && (
-                    <span className="meta-assignee">→ {result.assignedToName}</span>
-                  )}
-                  {result.dueDate && (
-                    <span className="meta-due">📅 {new Date(result.dueDate).toLocaleDateString("en-GB")}</span>
-                  )}
-                </div>
+                </button>
               </li>
             ))}
           </ul>
@@ -207,11 +208,18 @@ export function FtsSearch({ onSelect }: FtsSearchProps) {
           padding: 0;
         }
         .fts-search-result {
+          display: block;
+          width: 100%;
           padding: 10px 12px;
           cursor: pointer;
+          text-align: left;
+          font: inherit;
+          color: inherit;
+          background: none;
+          border: 0;
           border-bottom: 1px solid var(--border-color);
         }
-        .fts-search-result:last-child {
+        .fts-search-results li:last-child .fts-search-result {
           border-bottom: none;
         }
         .fts-search-result:hover {

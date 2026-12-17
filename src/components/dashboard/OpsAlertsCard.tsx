@@ -45,7 +45,8 @@ export function OpsAlertsCard({
           aria-expanded={open}
           aria-controls="ops-alerts-content"
         >
-          {open ? t('collapsible.collapse') : t('collapsible.expand')}
+          <span className="sr-only">{open ? t('collapsible.collapse') : t('collapsible.expand')}</span>
+          <span aria-hidden="true">{open ? "⌃" : "⌄"}</span>
         </button>
       </div>
 

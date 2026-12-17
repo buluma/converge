@@ -137,7 +137,8 @@ describe("useDashboardData", () => {
         if (url.includes("/api/issues?")) { issuesCalls += 1; return jsonResponse({ items: [], total: 0, filters: {} }); }
         return jsonResponse({ state: null, activities: [], favorites: [] });
       });
-      const { result } = renderData();
+      const onIssuesPageReset = vi.fn();
+      const { result } = renderData({ onIssuesPageReset });
       await waitFor(() => expect(result.current.user).not.toBeNull());
       await waitFor(() => expect(issuesCalls).toBeGreaterThanOrEqual(1));
       const callsBeforePoll = issuesCalls;
@@ -146,6 +147,7 @@ describe("useDashboardData", () => {
         await vi.advanceTimersByTimeAsync(90_000);
       });
       expect(issuesCalls).toBeGreaterThan(callsBeforePoll);
+      expect(onIssuesPageReset).toHaveBeenCalledTimes(1);
     });
 
     it("subscribes to the SSE stream with enabled=true once a user exists", async () => {

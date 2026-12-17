@@ -348,7 +348,15 @@
     "aiInsightsOne": "Сгенерировано 1 мнение ИИ",
     "aiInsightsMany": "{count} Информация, полученная с помощью ИИ",
     "expandAll": "All metrics",
-    "collapseAll": "Show less"
+    "collapseAll": "Show less",
+    "inProgressLabel": "В работе",
+    "overdueLabel": "Просрочено",
+    "staleLabel": "Без движения · 3д+",
+    "completedLabel": "Завершено",
+    "scope": "Метрики охватывают {visible} задач до фильтра по статусу · загружено {loaded} из {total}",
+    "scopeNarrow": "Уточните поиск, чтобы увидеть другие совпадения",
+    "dueSoonInfo": "Скоро срок: {count}",
+    "completionInfo": "{completion}% завершено по статусу · {progress}% средний заявленный прогресс"
   },
   "filters": {
     "status": "Статус",
@@ -371,14 +379,19 @@
     "modeHybrid": "Гибридный",
     "aiSearchBtn": "🤖 Поиск с помощью ИИ",
     "ftsSearchBtn": "🔍 Полнотекстовый поиск",
-    "ftsClose": "Закрывать"
+    "ftsClose": "Закрывать",
+    "staleBucket": "Без движения",
+    "showFilters": "Показать фильтры",
+    "hideFilters": "Скрыть фильтры",
+    "aiSearch": "ИИ-поиск"
   },
   "insights": {
     "statusMixTitle": "Статус Микс",
     "statusMixDesc": "Нажмите на статус, чтобы быстро отфильтровать.",
     "noStatusData": "Данных о статусе пока нет.",
     "priorityMixTitle": "Приоритетный микс",
-    "noPriorityData": "Данных о приоритетах пока нет."
+    "noPriorityData": "Данных о приоритетах пока нет.",
+    "statusAndPriority": "Статус и приоритет"
   },
   "collapsible": {
     "collapse": "Крах",
@@ -438,7 +451,22 @@
     "bulkHint": "Select issues to bulk-edit.",
     "queue.colActivity": "Activity",
     "assignedToMeOn": "👤 Assigned to Me",
-    "assignedToMeOff": "👤 Not Assigned to Me"
+    "assignedToMeOff": "👤 Not Assigned to Me",
+    "collapse": "Свернуть",
+    "expand": "Развернуть",
+    "myWork": "Мои задачи",
+    "needsAttention": "Требует внимания",
+    "favorites": "Избранное",
+    "rowDensity": "Плотность строк",
+    "densityCompact": "Компактно",
+    "densityComfortable": "Просторно",
+    "colOwner": "Исполнитель",
+    "dueLabelOverdue": "Просрочено на {count} д",
+    "dueLabelToday": "Сегодня",
+    "dueLabelTomorrow": "Завтра",
+    "dueLabelInDays": "Через {count} дн.",
+    "reportedProgress": "Заявленный прогресс",
+    "reportedProgressHint": "Заявленный прогресс не зависит от статуса"
   },
   "pagination": {
     "pageInfo": "Страница {current} из {max}",
@@ -1160,7 +1188,10 @@
     "placeholder": "напр. Заблокировано + Высокий приоритет",
     "noViews": "Нет сохранённых видов.",
     "reorder": "Переупорядочить",
-    "done": "Готово"
+    "done": "Готово",
+    "sessionPresets": "Пресеты сеанса",
+    "presetName": "Название пресета",
+    "saveForSession": "Сохранить на сеанс"
   },
   "recurringTickets": {
     "title": "Recurring Tickets",
@@ -1235,5 +1266,16 @@
     "colError": "Last Error",
     "projectIdPlaceholder": "Leave blank to derive from Parent Issue ID",
     "projectIdHint": "Optional — if left blank, looked up from the Parent Issue's own Redmine project on save."
+  },
+  "commands": {
+    "title": "Команды",
+    "find": "Найти команду",
+    "placeholder": "Поиск действий и сохранённых представлений",
+    "none": "Нет подходящих команд",
+    "newIssue": "Новая задача",
+    "resetFilters": "Сбросить фильтры",
+    "shortcuts": "Сочетания клавиш",
+    "reports": "Отчёты",
+    "view": "Представление"
   }
 }

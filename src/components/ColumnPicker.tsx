@@ -72,7 +72,9 @@ export function ColumnPicker({ visibleColumns, onChange }: ColumnPickerProps) {
         aria-controls="column-picker-dropdown"
         aria-label={t('columnPicker.buttonLabel')}
       >
-        <span>📊</span>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <path d="M2 3h16v14H2zM7 3v14M13 3v14" />
+        </svg>
         <span>{t('columnPicker.buttonLabel')}</span>
         <span className="picker-count">{t('columnPicker.count', { current: visibleColumns.size, total: columns.length })}</span>
       </button>

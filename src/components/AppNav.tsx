@@ -12,21 +12,30 @@ import { OpsViewContext } from "./OpsViewContext";
 type NavItem = { href: string; labelKey: string; icon: string; group?: string; mobilePrimary?: boolean };
 
 const navItems: NavItem[] = [
-  { href: "/", labelKey: "nav.dashboard", icon: "🏠", mobilePrimary: true },
-  { href: "/personal-tickets", labelKey: "nav.personalTickets", icon: "📝", group: "Personal", mobilePrimary: true },
-  { href: "/ai-summaries", labelKey: "nav.aiSummaries", icon: "🤖", group: "Personal" },
-  { href: "/chat", labelKey: "nav.chat", icon: "💬", group: "Personal" },
-  { href: "/heimdall", labelKey: "nav.heimdall", icon: "🔍", group: "Team Ops", mobilePrimary: true },
-  { href: "/slack", labelKey: "nav.slack", icon: "💬", group: "Team Ops" },
-  { href: "/wakatime", labelKey: "nav.wakatime", icon: "⏱️", group: "Team Ops" },
-  { href: "/correlation", labelKey: "nav.correlation", icon: "⚡", group: "Team Ops" },
-  { href: "/reports", labelKey: "nav.reports", icon: "📊", group: "Reporting", mobilePrimary: true },
-  { href: "/webhooks", labelKey: "nav.webhooks", icon: "🔗", group: "Integrations" },
-  { href: "/api-docs", labelKey: "nav.apiDocs", icon: "📚", group: "Integrations" },
-  { href: "/ops", labelKey: "nav.ops", icon: "⚙️", group: "System" },
+  { href: "/", labelKey: "nav.dashboard", icon: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z", mobilePrimary: true },
+  { href: "/personal-tickets", labelKey: "nav.personalTickets", icon: "M5 3h14v18H5z M8 9l2 2 5-5 M8 16h8", group: "Personal", mobilePrimary: true },
+  { href: "/ai-summaries", labelKey: "nav.aiSummaries", icon: "M10 3q0 8 8 9-8 1-8 9-1-8-8-9 7-1 8-9 M18 2v6m-3-3h6", group: "Personal" },
+  { href: "/chat", labelKey: "nav.chat", icon: "M3 4h18v13H9l-6 4z M7 9h10M7 13h6", group: "Personal" },
+  { href: "/heimdall", labelKey: "nav.heimdall", icon: "M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0", group: "Team Ops", mobilePrimary: true },
+  { href: "/slack", labelKey: "nav.slack", icon: "M9 3L6 21M18 3l-3 18M3 9h18M3 15h18", group: "Team Ops" },
+  { href: "/wakatime", labelKey: "nav.wakatime", icon: "M20 13a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M12 13V8M9 2h6", group: "Team Ops" },
+  { href: "/correlation", labelKey: "nav.correlation", icon: "M2 13h5l3-9 4 16 3-7h5", group: "Team Ops" },
+  { href: "/reports", labelKey: "nav.reports", icon: "M4 3v17h17M9 16v-5m5 5V6m5 10V9", group: "Reporting", mobilePrimary: true },
+  { href: "/webhooks", labelKey: "nav.webhooks", icon: "M9 15l6-6M10 8l3-3a4 4 0 0 1 6 6l-3 3M14 16l-3 3a4 4 0 0 1-6-6l3-3", group: "Integrations" },
+  { href: "/api-docs", labelKey: "nav.apiDocs", icon: "M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15", group: "Integrations" },
+  { href: "/ops", labelKey: "nav.ops", icon: "M3 6h18M3 12h18M3 18h18M8 4v4m8 2v4M6 16v4", group: "System" },
 ];
 
-export function AppNav() {
+function NavIcon({ path }: { path: string }) {
+  return (
+    <svg className="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+}
+
+export function AppNav({ displayName }: { displayName?: string | null }) {
   const pathname = usePathname();
   const router = useRouter();
   const canViewOps = useContext(OpsViewContext);
@@ -88,6 +97,23 @@ export function AppNav() {
     "Other": "nav.groups.other"
   };
 
+  const profileControls = (
+    <div className="nav-footer">
+      {displayName && <strong className="nav-profile" title={displayName}>{displayName}</strong>}
+      <ThemeToggle />
+      <LanguageSwitcher />
+      <button
+        type="button"
+        className="nav-link nav-logout"
+        onClick={() => void logout()}
+        disabled={loggingOut}
+      >
+        <NavIcon path="M9 4H4v16h5M9 12h12m-5-5 5 5-5 5" />
+        <span className="nav-label">{t("auth.logout")}</span>
+      </button>
+    </div>
+  );
+
   return (
     <>
       <nav className={`app-nav ${mounted && collapsed ? "collapsed" : ""}`} aria-label="Primary navigation">
@@ -109,15 +135,16 @@ export function AppNav() {
         <div className="nav-links">
           {Object.entries(groupedItems).map(([group, items]) => (
             <div key={group} className="nav-group">
-              {mounted && !collapsed && <div className="nav-group-label">{t(groupLabelKeys[group] || "nav.groups.other")}</div>}
+              {group !== "Other" && mounted && !collapsed && <div className="nav-group-label">{t(groupLabelKeys[group] || "nav.groups.other")}</div>}
               {items.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
                   className={`nav-link ${pathname === item.href ? "active" : ""} ${item.mobilePrimary ? "nav-link-mobile-primary" : "nav-link-mobile-secondary"}`}
+                  aria-label={t(item.labelKey)}
                   title={mounted && collapsed ? t(item.labelKey) : undefined}
                 >
-                  <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+                  <NavIcon path={item.icon} />
                   {(mounted && !collapsed) && <span className="nav-label">{t(item.labelKey)}</span>}
                 </Link>
               ))}
@@ -134,19 +161,7 @@ export function AppNav() {
             <span className="nav-label">{t("nav.tooltips.more", "More")}</span>
           </button>
         </div>
-        <div className="nav-footer">
-          <ThemeToggle collapsed={mounted && collapsed} />
-          <LanguageSwitcher />
-          <button
-            type="button"
-            className="nav-link nav-logout"
-            onClick={() => void logout()}
-            disabled={loggingOut}
-          >
-            <span className="nav-icon" aria-hidden="true">⎋</span>
-            <span className="nav-label">{t("auth.logout")}</span>
-          </button>
-        </div>
+        {profileControls}
       </nav>
 
       {mobileMoreOpen && (
@@ -169,11 +184,12 @@ export function AppNav() {
                   className={`nav-link ${pathname === item.href ? "active" : ""}`}
                   onClick={() => setMobileMoreOpen(false)}
                 >
-                  <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+                  <NavIcon path={item.icon} />
                   <span className="nav-label">{t(item.labelKey)}</span>
                 </Link>
               ))}
             </div>
+            {profileControls}
         </ModalDialog>
       )}
 
@@ -260,7 +276,7 @@ export function AppNav() {
         }
 
         .nav-group {
-          margin-bottom: 0.5rem;
+          margin-bottom: 0;
         }
 
         .nav-group-label {
@@ -269,7 +285,7 @@ export function AppNav() {
           text-transform: uppercase;
           letter-spacing: 0.05em;
           color: var(--text-soft);
-          padding: 0.75rem 1rem 0.375rem;
+          padding: 0.4rem 1rem 0.25rem;
           margin-top: 0.5rem;
         }
 
@@ -310,8 +326,8 @@ export function AppNav() {
         .nav-link {
           display: flex;
           align-items: center;
-          gap: 0.75rem;
-          padding: 0.625rem 1rem;
+          gap: 0.48rem;
+          padding: 0.46rem 0.85rem;
           color: var(--text);
           text-decoration: none;
           font-size: 0.9rem;
@@ -378,6 +394,7 @@ export function AppNav() {
             width: 100%;
           }
 
+          .app-nav > .nav-footer,
           .nav-brand,
           .nav-toggle {
             display: none;
@@ -408,6 +425,8 @@ export function AppNav() {
             font-size: 0.65rem;
           }
 
+          .app-nav .nav-link { min-width: 0; }
+          .app-nav .nav-label { max-width: 100%; text-overflow: ellipsis; }
           .nav-group-label { display: none; }
           .nav-group { display: contents; }
 
@@ -463,7 +482,7 @@ export function AppNav() {
           justify-content: space-between;
           padding-bottom: 0.5rem;
           border-bottom: 1px solid var(--border, var(--line));
-          margin-bottom: 0.5rem;
+          margin-bottom: 0;
         }
 
         .nav-mobile-sheet-head button {

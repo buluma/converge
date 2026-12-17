@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AppNav } from "@/src/components/AppNav";
@@ -40,12 +40,15 @@ describe("AppNav mobile more sheet", () => {
     document.head.appendChild(mobile);
     onTestFinished(() => mobile.remove());
 
-    render(<AppNav />);
+    render(<AppNav displayName="Alex" />);
 
     const more = screen.getByRole("button", { name: "nav.tooltips.more" });
     more.focus();
     fireEvent.click(more);
-    expect(screen.getByRole("dialog", { name: "nav.tooltips.more" })).toBeInTheDocument();
+    const sheet = within(screen.getByRole("dialog", { name: "nav.tooltips.more" }));
+    expect(sheet.getByText("Alex")).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "theme" })).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "auth.logout" })).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: "Escape" });
 

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent, t
 import { MarkdownBlock } from "@/src/components/MarkdownBlock";
 import { ModalDialog } from "@/src/components/ModalDialog";
 import { useI18n } from "@/src/components/I18nProvider";
-import { redmineIssueUrl, issueDisplayId, dueInDays } from "@/src/lib/issue-utils";
+import { isDoneStatus, redmineIssueUrl, issueDisplayId, dueInDays } from "@/src/lib/issue-utils";
 import { useStoredString } from "@/src/hooks/useStoredPreference";
 import type { Issue } from "@/src/types/dashboard";
 
@@ -111,7 +111,7 @@ function IssueQuickPeekPanel({ children, onClose }: { children: ReactNode; onClo
 }
 
 type Props = {
-  issueId: number | null;
+  issueId: number | string | null;
   onClose: () => void;
   onOpenFullPage: (issue: Issue) => void;
   onPrev?: () => void;
@@ -125,7 +125,6 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
   const [issue, setIssue] = useState<Issue | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const prevIssueId = useRef<number | null>(null);
 
   useEffect(() => {
     if (!issueId) {
@@ -136,20 +135,23 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
       setError(null);
       return;
     }
-    if (issueId === prevIssueId.current && issue) return;
-    prevIssueId.current = issueId;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setIssue(null);
 
     setLoading(true);
     setError(null);
-    fetch(`/api/issues/${issueId}`)
+    fetch(`/api/issues/${encodeURIComponent(issueId)}`, { signal })
       .then((r) => r.json())
       .then((data) => {
+        if (signal.aborted) return;
         if (data.issue) setIssue(data.issue as Issue);
         else setError("Issue not found");
       })
-      .catch(() => setError("Failed to load issue"))
-      .finally(() => setLoading(false));
-  }, [issueId, issue]);
+      .catch(() => { if (!signal.aborted) setError("Failed to load issue"); })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [issueId]);
 
   useEffect(() => {
     if (!issueId) return;
@@ -167,7 +169,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
 
   if (!issueId) return null;
 
-  const due = issue ? dueInDays(issue.dueDate) : null;
+  const due = issue && !isDoneStatus(issue.statusName) ? dueInDays(issue.dueDate) : null;
   const dueBadge =
     due === null ? null :
     due < 0 ? <span className="peek-badge badge-overdue">{t("peek.overdue", { days: Math.abs(due) }, "Overdue {days}d")}</span> :
@@ -355,7 +357,7 @@ export function IssueQuickPeek({ issueId, onClose, onOpenFullPage, onPrev, onNex
                 </section>
               )}
 
-              {redmineIssueUrl(issue) && (
+              {issue.redmineIssueId !== null && redmineIssueUrl(issue) && (
                 <div className="peek-footer">
                   <a
                     href={redmineIssueUrl(issue) ?? undefined}

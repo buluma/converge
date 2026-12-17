@@ -19,6 +19,7 @@ function fireKey(key: string, opts: Partial<KeyboardEventInit> & { target?: Even
 
 function baseParams(overrides: Partial<Parameters<typeof useDashboardKeyboardShortcuts>[0]> = {}) {
   return {
+    onOpenCommands: vi.fn(),
     showShortcutHelp: false,
     setShowShortcutHelp: vi.fn(),
     selectedIssueId: null,
@@ -36,6 +37,14 @@ function baseParams(overrides: Partial<Parameters<typeof useDashboardKeyboardSho
 describe("useDashboardKeyboardShortcuts", () => {
   beforeEach(() => {
     router.push.mockClear();
+  });
+
+  it("opens commands with Ctrl or Cmd K", () => {
+    const params = baseParams();
+    renderHook(() => useDashboardKeyboardShortcuts(params));
+    fireKey("k", { ctrlKey: true });
+    fireKey("k", { metaKey: true });
+    expect(params.onOpenCommands).toHaveBeenCalledTimes(2);
   });
 
   it("Escape closes shortcut help first if it's open", () => {
@@ -139,6 +148,21 @@ describe("useDashboardKeyboardShortcuts", () => {
     expect(params.setShowShortcutHelp).toHaveBeenCalledTimes(1);
     const updater = (params.setShowShortcutHelp as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(typeof updater === "function" ? updater(false) : updater).toBe(true);
+  });
+
+  it("? closes the shortcut help even though it is an open modal dialog", () => {
+    const params = baseParams({ showShortcutHelp: true });
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    try {
+      renderHook(() => useDashboardKeyboardShortcuts(params));
+      fireKey("?");
+      expect(params.setShowShortcutHelp).toHaveBeenCalledWith(false);
+    } finally {
+      document.body.removeChild(dialog);
+    }
   });
 
   it("a toggles AI search only when AI is available", () => {

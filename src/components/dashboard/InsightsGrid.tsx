@@ -20,7 +20,7 @@ export function InsightsGrid({
   const { t } = useI18n();
 
   return (
-    <section id="summary-insights" className="insights-grid">
+    <section className="insights-grid">
       <article className="card">
         <h2>{t('insights.statusMixTitle')}</h2>
         <p className="muted">Click a status to filter quickly.</p>

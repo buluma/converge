@@ -93,21 +93,21 @@ describe("IssueQueueRow selection", () => {
     expect(callbacks.onSelect).toHaveBeenCalledWith(42);
   });
 
-  it("clicking a local ticket row does not fire onSelect (no numeric id to peek)", () => {
+  it("clicking a local ticket opens the drawer by its local route id", () => {
     const callbacks = makeCallbacks();
     renderRow(makeIssue({ redmineIssueId: null, localIssueNumber: 5 }), callbacks);
 
     fireEvent.click(screen.getByRole("button", { name: /Open L-5/ }));
 
-    expect(callbacks.onSelect).not.toHaveBeenCalled();
+    expect(callbacks.onSelect).toHaveBeenCalledWith("cuid-fixture");
   });
 
-  it("Enter on a local ticket row also stays guarded, matching click behavior", () => {
+  it("Enter opens the same local route as a click", () => {
     const callbacks = makeCallbacks();
     renderRow(makeIssue({ redmineIssueId: null, localIssueNumber: 5 }), callbacks);
 
     fireEvent.keyDown(screen.getByRole("button", { name: /Open L-5/ }), { key: "Enter" });
 
-    expect(callbacks.onSelect).not.toHaveBeenCalled();
+    expect(callbacks.onSelect).toHaveBeenCalledWith("cuid-fixture");
   });
 });

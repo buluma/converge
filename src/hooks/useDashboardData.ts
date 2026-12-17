@@ -183,7 +183,6 @@ export function useDashboardData({
       setStatuses(data.filters?.statuses ?? []);
       setPriorities(uniqueStrings(data.filters?.priorities ?? []));
       if (state !== undefined) setSyncState(state);
-      onIssuesPageReset();
       setRefreshError(null);
     }).catch((e) => {
       if (signal?.aborted || sequence !== refreshSequence.current) return;
@@ -221,6 +220,8 @@ export function useDashboardData({
     const scope = new AbortController();
     scopeRef.current = scope;
     scopeKeyRef.current = dataKey;
+    // Only a change of user or query starts a new page. Polls and live updates keep the current position.
+    onIssuesPageReset();
     void refreshData(scope.signal);
     void loadActivities(scope.signal).catch(() => {});
     void loadFavorites(scope.signal);

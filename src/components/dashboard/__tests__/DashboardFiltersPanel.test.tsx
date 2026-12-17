@@ -49,7 +49,11 @@ function renderPanel(overrides: Partial<Parameters<typeof DashboardFiltersPanel>
     aiSearchOpen: false,
     aiAvailable: true,
     onToggleAiSearch: vi.fn(),
-    onOpenFtsSearch: vi.fn(),
+    onResetFilters: vi.fn(),
+    onSelectResult: vi.fn(),
+    project: null,
+    presets: null,
+    extraFilters: [],
     ...overrides,
   };
   render(<DashboardFiltersPanel {...props} />);
@@ -103,17 +107,18 @@ describe("DashboardFiltersPanel", () => {
     expect(props.onToggleAiSearch).toHaveBeenCalledTimes(1);
   });
 
-  it("opens FTS search when the FTS button is clicked", () => {
+  it("resets all queue filters from the toolbar", () => {
     const props = renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: /sourceFts/ }));
-    expect(props.onOpenFtsSearch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "hero.resetFilters" }));
+    expect(props.onResetFilters).toHaveBeenCalledOnce();
   });
 
   it("passes savedViews through to SavedViewsPanel and wires onSave to set the draft name then save", () => {
     const props = renderPanel({ savedViews: [{ id: "1", name: "A" }] as unknown as Parameters<typeof DashboardFiltersPanel>[0]["savedViews"] });
     expect(screen.getByTestId("saved-views-panel")).toHaveTextContent("saved-views:1");
+    fireEvent.click(screen.getByText("savedViews.title"));
     fireEvent.click(screen.getByText("save-view"));
     expect(props.setViewDraftName).toHaveBeenCalledWith("My View");
-    expect(props.onSaveCurrentView).toHaveBeenCalledTimes(1);
+    expect(props.onSaveCurrentView).toHaveBeenCalledWith("My View");
   });
 });

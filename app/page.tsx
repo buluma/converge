@@ -8,7 +8,9 @@ import { AiStatusIndicator } from "@/src/components/ai/AiStatusIndicator";
 import { DashboardWidgets, calculateStats } from "@/src/components/DashboardWidgets";
 import { type FilterState } from "@/src/components/AdvancedFilters";
 import { ShortcutHelp } from "@/src/components/ShortcutHelp";
-import { FtsSearch } from "@/src/components/FtsSearch";
+import { ProjectFilter } from "@/src/components/ProjectFilter";
+import { SessionPresets } from "@/src/components/dashboard/SessionPresets";
+import { CommandPalette } from "@/src/components/dashboard/CommandPalette";
 import { useToast } from "@/src/components/ToastProvider";
 import { IssueCreateModal } from "@/src/components/IssueCreateModal";
 import { type ColumnKey } from "@/src/components/ColumnPicker";
@@ -41,7 +43,6 @@ import { ActivityFeedCard } from "@/src/components/dashboard/ActivityFeedCard";
 import { useBulkIssueActions } from "@/src/hooks/useBulkIssueActions";
 import { DashboardFiltersPanel } from "@/src/components/dashboard/DashboardFiltersPanel";
 import { useDashboardData } from "@/src/hooks/useDashboardData";
-import { useFilterPresets } from "@/src/hooks/useFilterPresets";
 import { IssueQueueCard } from "@/src/components/dashboard/IssueQueueCard";
 
 import { useStoredString, useStoredStringSet } from "@/src/hooks/useStoredPreference";
@@ -60,12 +61,17 @@ const DEFAULT_ADVANCED_FILTERS: FilterState = {
   hasAttachments: false,
 };
 
+function usePanelPreference(key: string) {
+  const [value, setValue] = useStoredString("converge.dashboard." + key, "closed");
+  return [value === "open", () => setValue(current => current === "open" ? "closed" : "open")] as const;
+}
+
 export default function Home() {
   const router = useRouter();
   const { t } = useI18n();
   const [page, setPage] = useState(1);
   const { pageSize, setPageSize } = usePageSize();
-  const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
+  const [selectedIssueId, setSelectedIssueId] = useState<number | string | null>(null);
   const [selectedIssueIds, setSelectedIssueIds] = useState<number[]>([]);
   const [bulkStatusId, setBulkStatusId] = useState(0);
   const [bulkPriorityId, setBulkPriorityId] = useState(0);
@@ -79,7 +85,7 @@ export default function Home() {
   const [bootstrapBusy, setBootstrapBusy] = useState(false);
   const [setupToken, setSetupToken] = useState("");
   const [aiSearchOpen, setAiSearchOpen] = useState(false);
-  const [ftsSearchOpen, setFtsSearchOpen] = useState(false);
+  const [commandsOpen, setCommandsOpen] = useState(false);
 
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -102,28 +108,19 @@ export default function Home() {
     reorderViews,
     clearActiveIfDiverged,
   } = useDashboardSavedViews();
-  const {
-    filterPresets,
-    savingPreset,
-    presetNameInput,
-    setPresetNameInput,
-    startSaving: startSavingPreset,
-    cancelSaving: cancelSavingPreset,
-    confirmSaving: confirmSavingPreset,
-  } = useFilterPresets();
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
-  const [opsAlertsOpen, setOpsAlertsOpen] = useState(false);
-  const [activityFeedOpen, setActivityFeedOpen] = useState(false);
+  const [opsAlertsOpen, toggleAlerts] = usePanelPreference("alerts");
+  const [activityFeedOpen, toggleActivity] = usePanelPreference("activity");
+  const [mixOpen, toggleMix] = usePanelPreference("mix");
   const [issueQueueOpen, setIssueQueueOpen] = useState(true);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
-  const [showCharts, setShowCharts] = useState(false);
+  const [showCharts, toggleCharts] = usePanelPreference("charts");
   const [storedMetrics, setStoredMetrics] = useStoredString(SHOW_ALL_METRICS_KEY, "false");
   const showAllMetrics = storedMetrics === "true";
   const [error, setError] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const prefetchedIssueIdsRef = useRef<Set<string>>(new Set());
-  const heroRef = useRef<HTMLElement>(null);
 
   const { hoveredIssue, previewPosition, scheduleHoverPreview, cancelHoverPreview } = useIssueHoverPreview();
 
@@ -148,7 +145,7 @@ export default function Home() {
     if (priorityFilter) params.set("priority", priorityFilter);
     if (search) params.set("search", search);
     if (advancedFilters.assignedToMe) params.set("assignedToMe", "true");
-    params.set("searchMode", searchMode);
+    params.set("searchMode", searchMode === "fts" ? "local" : searchMode);
     params.set("scope", "issues");
     if (sort) params.set("sort", sort);
     params.set("page", "1");
@@ -199,28 +196,17 @@ export default function Home() {
   });
 
   const peekNav = useMemo(() => {
-    const idx = selectedIssueId == null ? -1 : allVisibleIssueIds.indexOf(selectedIssueId);
+    const ids = visibleIssues.map(issue => issue.redmineIssueId ?? issue.id);
+    const idx = selectedIssueId == null ? -1 : ids.indexOf(selectedIssueId);
     const hasPrev = idx > 0;
-    const hasNext = idx >= 0 && idx < allVisibleIssueIds.length - 1;
+    const hasNext = idx >= 0 && idx < ids.length - 1;
     return {
       hasPrev,
       hasNext,
-      onPrev: () => { if (hasPrev) setSelectedIssueId(allVisibleIssueIds[idx - 1]); },
-      onNext: () => { if (hasNext) setSelectedIssueId(allVisibleIssueIds[idx + 1]); },
+      onPrev: () => { if (hasPrev) setSelectedIssueId(ids[idx - 1]); },
+      onNext: () => { if (hasNext) setSelectedIssueId(ids[idx + 1]); },
     };
-  }, [allVisibleIssueIds, selectedIssueId]);
-
-  useEffect(() => {
-    if (!heroRef.current) return;
-    const el = heroRef.current;
-    const update = () => {
-      document.documentElement.style.setProperty("--hero-height", `${el.offsetHeight}px`);
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  }, [visibleIssues, selectedIssueId]);
 
   // Drop selections that are no longer visible. Adjusting state during render
   // (instead of in an effect) avoids an extra render pass with stale ids.
@@ -254,6 +240,7 @@ export default function Home() {
   }
 
   useDashboardKeyboardShortcuts({
+    onOpenCommands: () => setCommandsOpen(true),
     showShortcutHelp,
     setShowShortcutHelp,
     selectedIssueId,
@@ -481,6 +468,8 @@ export default function Home() {
   }
 
   function applySavedView(view: SavedView) {
+    resetPage();
+    if (searchMode === "fts") setSearchMode("local");
     setStatusFilter(view.statusFilter);
     setPriorityFilter(view.priorityFilter);
     setSearch(view.search);
@@ -578,6 +567,8 @@ export default function Home() {
   }
 
   function resetFilters() {
+    resetPage();
+    setAiSearchOpen(false);
     setStatusFilter("");
     setPriorityFilter("");
     setSearch("");
@@ -612,37 +603,18 @@ export default function Home() {
   const lastSyncAt = latestSyncTimestamp(syncState);
 
   return (
-    <main className="dashboard">
-      <header className="card hero" ref={heroRef}>
-        <div className="hero-top">
-          <div className="hero-heading">
-            <p className="kicker">{t('hero.kicker')}</p>
-            <h1 className="hero-title">{t('hero.title')}</h1>
-            <p className="muted">
-              {t('hero.signedInAs', { displayName: user.displayName, username: user.username })}
-            </p>
-          </div>
-          <div className="hero-status-rail">
-            <div className={`sync-pill sync-${syncStateTone}`}>
-              {t('hero.syncStatus', { status: t(`hero.syncStatus${(syncState?.lastSyncStatus ?? 'idle').charAt(0).toUpperCase() + (syncState?.lastSyncStatus ?? 'idle').slice(1)}`) })}
-              {lastSyncAt
-                ? ` • ${new Date(lastSyncAt).toLocaleString()}`
-                : ` • ${t('hero.syncWaiting')}`}
-            </div>
-            {aiStatus?.available && (
-              <div className="ai-status-pill">
-                {t(aiStatus.usingFallback ? 'hero.aiFallback' : 'hero.aiCloud')}
-              </div>
-            )}
-          </div>
-        </div>
-        {syncState?.lastSyncStatus === "failed" && (
-          <p className="sync-error-inline">
-            Last sync error: {summarizeSyncError(syncState.lastError, t)}
-          </p>
-        )}
-      </header>
-
+    <main className="dashboard queue-dashboard">
+      {commandsOpen && (
+        <CommandPalette onClose={() => setCommandsOpen(false)} commands={[
+          { label: t("commands.newIssue", "New issue"), run: () => setShowIssueCreateModal(true) },
+          { label: t("queue.myWork", "My work"), run: () => { resetFilters(); setAdvancedFilters({ ...DEFAULT_ADVANCED_FILTERS, assignedToMe: true }); setIssueQueueOpen(true); } },
+          { label: t("queue.needsAttention", "Needs attention"), run: () => { resetFilters(); setStatusFilter("@attention"); setIssueQueueOpen(true); } },
+          { label: t("commands.resetFilters", "Reset filters"), run: () => { resetFilters(); setIssueQueueOpen(true); } },
+          { label: t("commands.shortcuts", "Keyboard shortcuts"), run: () => setShowShortcutHelp(true) },
+          { label: t("commands.reports", "Reports"), run: () => router.push("/reports") },
+          ...savedViews.map(view => ({ label: `${t("commands.view", "View")} · ${view.name}`, run: () => applySavedView(view) })),
+        ]} />
+      )}
       <DashboardHero
         stats={summary}
         aiSummaryCount={aiSummaryCount}
@@ -650,13 +622,47 @@ export default function Home() {
         manualRefreshBusy={manualRefreshBusy}
         showAllMetrics={showAllMetrics}
         onManualPull={handleManualPull}
-        onResetFilters={resetFilters}
+        statusFilter={statusFilter}
+        loaded={issues.length}
+        onFilter={value => { resetPage(); setStatusFilter(value); setIssueQueueOpen(true); }}
+        header={<>
+          <h1>{t("nav.dashboard")}</h1>
+          <span className={`sync-pill sync-${syncStateTone}`} title={lastSyncAt ? new Date(lastSyncAt).toLocaleString() : undefined}>
+            {t("hero.syncStatus", { status: t(`hero.syncStatus${(syncState?.lastSyncStatus ?? "idle").charAt(0).toUpperCase() + (syncState?.lastSyncStatus ?? "idle").slice(1)}`) })}
+            {" · "}{lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString() : t("hero.syncWaiting")}
+          </span>
+          <button type="button" onClick={() => setCommandsOpen(true)}>{t("commands.title", "Commands")} <kbd>Ctrl/⌘ K</kbd></button>
+        </>}
         onOpenShortcuts={() => setShowShortcutHelp(true)}
         onToggleAllMetrics={() => setStoredMetrics(value => value === "true" ? "false" : "true")}
         aiStatusIndicator={<AiStatusIndicator />}
       />
 
+      {syncState?.lastSyncStatus === "failed" && (
+        <p className="sync-error-inline">Last sync error: {summarizeSyncError(syncState.lastError, t)}</p>
+      )}
       <DashboardFiltersPanel
+        project={<label className="filter-field">Project<ProjectFilter issues={issues} selectedProject={selectedProject}
+          onChange={project => { setSelectedProject(project); resetPage(); }} /></label>}
+        extraFilters={[
+          ...(selectedProject ? [{ key: "project", label: selectedProject, remove: () => setSelectedProject(null) }] : []),
+          ...(showFavoritesOnly ? [{ key: "favorites", label: t("queue.favorites", "Favorites"), remove: () => setShowFavoritesOnly(false) }] : []),
+          ...(advancedFilters.assignedToMe ? [{ key: "mine", label: t("queue.myWork", "My work"), remove: () => setAdvancedFilters({ ...advancedFilters, assignedToMe: false }) }] : []),
+        ]}
+        presets={<SessionPresets statusFilter={statusFilter} priorityFilter={priorityFilter} search={search}
+          showFavoritesOnly={showFavoritesOnly} assignedToMe={advancedFilters.assignedToMe}
+          onApplyPreset={preset => {
+            // A preset only stores these fields, so leave project, sort,
+            // search mode and the other advanced filters as they are.
+            setStatusFilter(preset.statusFilter);
+            setPriorityFilter(preset.priorityFilter);
+            setSearch(preset.search);
+            setShowFavoritesOnly(preset.showFavoritesOnly);
+            setAdvancedFilters(current => ({ ...current, assignedToMe: Boolean(preset.assignedToMe) }));
+            resetPage();
+          }} />}
+        onResetFilters={resetFilters}
+        onSelectResult={setSelectedIssueId}
         statusFilter={statusFilter}
         onStatusFilterChange={setStatusFilter}
         statuses={statuses}
@@ -669,7 +675,11 @@ export default function Home() {
         onSearchChange={setSearch}
         searchInputRef={searchInputRef}
         searchMode={searchMode}
-        onSearchModeChange={setSearchMode}
+        onSearchModeChange={mode => {
+          if (mode === "fts") setSearch("");
+          setSearchMode(mode);
+          resetPage();
+        }}
         onResetPage={resetPage}
         savedViews={savedViews}
         activeViewId={activeViewId}
@@ -688,83 +698,25 @@ export default function Home() {
         aiSearchOpen={aiSearchOpen}
         aiAvailable={Boolean(aiStatus?.available)}
         onToggleAiSearch={() => setAiSearchOpen(!aiSearchOpen)}
-        onOpenFtsSearch={() => setFtsSearchOpen(true)}
         advancedFilters={advancedFilters}
         onAdvancedFiltersChange={setAdvancedFilters}
         onClearAdvancedFilters={() => setAdvancedFilters(DEFAULT_ADVANCED_FILTERS)}
         advancedPriorities={computedPriorityOptions}
       />
 
-      <InsightsGrid
-        topStatuses={summary.topStatuses}
-        priorityMix={summary.priorityMix}
-        totalVisible={summary.totalVisible}
-        statusFilter={statusFilter}
-        onStatusFilterChange={setStatusFilter}
-      />
-
-
-
       {aiSearchOpen && aiStatus?.available && (
         <section className="card filters-panel">
-          <h3>🔍 AI-Powered Search</h3>
+          <h3>{t("filters.aiSearch", "AI search")}</h3>
           <AiSearchBar />
         </section>
       )}
 
-      {ftsSearchOpen && (
-        <section className="card filters-panel">
-          <div className="collapsible-head">
-            <h3>🔍 Full-text Database Search</h3>
-            <button type="button" className="secondary-button" onClick={() => setFtsSearchOpen(false)}>
-              Close
-            </button>
-          </div>
-          <FtsSearch onSelect={() => setFtsSearchOpen(false)} />
-        </section>
-      )}
-
       <section className="collapsible-stack">
-        <OpsAlertsCard
-          atRisk={summary.atRisk}
-          open={opsAlertsOpen}
-          onToggleOpen={() => setOpsAlertsOpen((current) => !current)}
-          onPrefetchIssue={(issue) => prefetchIssueDetail(issueRouteId(issue))}
-          onOpenIssue={openIssueInNewTab}
-          manualRefreshBusy={manualRefreshBusy}
-          onManualPull={handleManualPull}
-        />
-
-        <ActivityFeedCard
-          recentActivity={summary.recentActivity}
-          open={activityFeedOpen}
-          onToggleOpen={() => setActivityFeedOpen((current) => !current)}
-          onPrefetchIssue={prefetchIssueDetail}
-          onOpenIssue={openIssueIdInNewTab}
-        />
-
-        {/* Analytics Dashboard */}
-        <article className="card charts-card">
-          <div className="collapsible-head">
-            <div>
-              <h2>{t('analytics.title')}</h2>
-              <p className="muted">{t('analytics.desc')}</p>
-            </div>
-            <button type="button" className="secondary-button" onClick={() => setShowCharts((c) => !c)}>
-              {showCharts ? "Collapse" : "Expand"}
-            </button>
-          </div>
-          {showCharts && visibleIssues.length > 0 && (
-            <DashboardWidgets stats={calculateStats(visibleIssues)} />
-          )}
-        </article>
-
         <IssueQueueCard
           loading={loading}
           refreshError={refreshError}
           onRetryRefresh={() => void refreshAll()}
           visibleIssues={visibleIssues}
-          issues={issues}
           summary={summary}
           issueQueueOpen={issueQueueOpen}
           onToggleIssueQueueOpen={() => setIssueQueueOpen((current) => !current)}
@@ -783,20 +735,6 @@ export default function Home() {
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}
           onResetPage={resetPage}
-          filterPresets={filterPresets}
-          savingPreset={savingPreset}
-          presetNameInput={presetNameInput}
-          onPresetNameInputChange={setPresetNameInput}
-          onStartSavingPreset={startSavingPreset}
-          onCancelSavingPreset={cancelSavingPreset}
-          onConfirmSavingPreset={confirmSavingPreset}
-          onApplyPreset={(preset) => {
-            setStatusFilter(preset.statusFilter);
-            setPriorityFilter(preset.priorityFilter);
-            setSearch(preset.search);
-            setShowFavoritesOnly(preset.showFavoritesOnly);
-            resetPage();
-          }}
           priorityFilter={priorityFilter}
           search={search}
           showFavoritesOnly={showFavoritesOnly}
@@ -807,7 +745,6 @@ export default function Home() {
           visibleColumns={visibleColumns}
           onVisibleColumnsChange={setVisibleColumns}
           selectedProject={selectedProject}
-          onSelectedProjectChange={setSelectedProject}
           onSelectIssueId={setSelectedIssueId}
           selectedAllVisible={selectedAllVisible}
           onToggleSelectAllVisible={toggleSelectAllVisible}
@@ -830,8 +767,53 @@ export default function Home() {
           onHoverLeave={cancelHoverPreview}
         />
 
-        {/* Issue Preview Tooltip — anchored to row right edge with 300ms delay */}
-        <IssueHoverTooltip issue={hoveredIssue} position={previewPosition} />
+        <details className="card mix-panel" id="summary-insights" open={mixOpen}
+          onToggle={event => { if (event.currentTarget.open !== mixOpen) toggleMix(); }}>
+          <summary>{t("insights.statusAndPriority", "Status and priority")}</summary>
+          <InsightsGrid
+            topStatuses={summary.topStatuses}
+            priorityMix={summary.priorityMix}
+            totalVisible={summary.totalVisible}
+            statusFilter={statusFilter}
+            onStatusFilterChange={value => { setStatusFilter(value); resetPage(); setIssueQueueOpen(true); }}
+          />
+        </details>
+        <OpsAlertsCard
+          atRisk={summary.atRisk}
+          open={opsAlertsOpen}
+          onToggleOpen={toggleAlerts}
+          onPrefetchIssue={(issue) => prefetchIssueDetail(issueRouteId(issue))}
+          onOpenIssue={openIssueInNewTab}
+          manualRefreshBusy={manualRefreshBusy}
+          onManualPull={handleManualPull}
+        />
+
+        <ActivityFeedCard
+          recentActivity={summary.recentActivity}
+          open={activityFeedOpen}
+          onToggleOpen={toggleActivity}
+          onPrefetchIssue={prefetchIssueDetail}
+          onOpenIssue={openIssueIdInNewTab}
+        />
+
+        {/* Analytics Dashboard */}
+        <article className="card charts-card">
+          <div className="collapsible-head">
+            <div>
+              <h2>{t('analytics.title')}</h2>
+              <p className="muted">{t('analytics.desc')}</p>
+            </div>
+            <button type="button" className="secondary-button" aria-label={showCharts ? "Collapse analytics" : "Expand analytics"} aria-expanded={showCharts} onClick={toggleCharts}>
+              <span aria-hidden="true">{showCharts ? "⌃" : "⌄"}</span>
+            </button>
+          </div>
+          {showCharts && visibleIssues.length > 0 && (
+            <DashboardWidgets stats={calculateStats(visibleIssues)} />
+          )}
+        </article>
+
+        {/* Suppress the delayed preview while the full drawer is open. */}
+        <IssueHoverTooltip issue={selectedIssueId === null ? hoveredIssue : null} position={previewPosition} />
       </section>
 
 

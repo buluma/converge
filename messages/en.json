@@ -344,7 +344,15 @@
     "aiInsightsLabel": "AI Insights",
     "aiInsightsNone": "No available AI insights. Check again later!",
     "aiInsightsOne": "1 AI insight generated",
-    "aiInsightsMany": "{count} AI insights generated"
+    "aiInsightsMany": "{count} AI insights generated",
+    "inProgressLabel": "In progress",
+    "overdueLabel": "Overdue",
+    "staleLabel": "Stale · 3d+",
+    "completedLabel": "Completed",
+    "scope": "Metrics cover {visible} issues before status filtering · {loaded} of {total} loaded",
+    "scopeNarrow": "Narrow search to include other matches",
+    "dueSoonInfo": "Due soon {count}",
+    "completionInfo": "{completion}% completed by status · {progress}% average reported progress"
   },
   "filters": {
     "status": "Status",
@@ -357,24 +365,29 @@
     "sortPriority": "Priority",
     "sortDueDate": "Due Date",
     "search": "Search",
-    "searchPlaceholder": "Search messages...",
+    "searchPlaceholder": "Search issues…",
     "searchSource": "Search Source",
     "sourceLocal": "Local Cache",
     "sourceHybrid": "Hybrid (Redmine + Cache)",
-    "sourceFts": "Full-text Search (DB)",
+    "sourceFts": "Full-text lookup",
     "modeLocal": "Local cache",
     "modeFts": "Full-text Search",
     "modeHybrid": "Hybrid",
     "aiSearchBtn": "🤖 AI Search",
     "ftsSearchBtn": "🔍 Full-text Search",
-    "ftsClose": "Close"
+    "ftsClose": "Close",
+    "staleBucket": "Stale",
+    "showFilters": "Show filters",
+    "hideFilters": "Hide filters",
+    "aiSearch": "AI search"
   },
   "insights": {
     "statusMixTitle": "Status Mix",
     "statusMixDesc": "Click a status to filter quickly.",
     "noStatusData": "No status data yet.",
     "priorityMixTitle": "Priority Mix",
-    "noPriorityData": "No priority data yet."
+    "noPriorityData": "No priority data yet.",
+    "statusAndPriority": "Status and priority"
   },
   "collapsible": {
     "collapse": "Collapse",
@@ -384,17 +397,17 @@
     "title": "Ops Alerts",
     "desc": "Highest risk issues based on overdue, blocked, and stale signals.",
     "noAlerts": "No active risk alerts.",
-    "itemCount": "{count} alert item(s)."
+    "itemCount": "Alerts · {count}"
   },
   "activityFeed": {
     "title": "Recent Activity Feed",
     "desc": "Last {count} events from updates, comments, and timelogs.",
-    "hiddenFeed": "Hidden feed. {count} event(s) available.",
+    "hiddenFeed": "Events · {count}",
     "loggedHours": "{hours}h logged {activityName}",
     "commented": "{author} commented"
   },
   "analytics": {
-    "title": "📊 Analytics Dashboard",
+    "title": "Analytics",
     "desc": "Issue trends and workload distribution"
   },
   "queue": {
@@ -433,7 +446,22 @@
     "attachmentsCount": "Attachments: {count}",
     "relationsCount": "Relations: {count}",
     "assignedToMeOn": "👤 Assigned to Me",
-    "assignedToMeOff": "👤 Not Assigned to Me"
+    "assignedToMeOff": "👤 Not Assigned to Me",
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "myWork": "My work",
+    "needsAttention": "Needs attention",
+    "favorites": "Favorites",
+    "rowDensity": "Row density",
+    "densityCompact": "Compact",
+    "densityComfortable": "Comfortable",
+    "colOwner": "Owner",
+    "dueLabelOverdue": "{count}d overdue",
+    "dueLabelToday": "Today",
+    "dueLabelTomorrow": "Tomorrow",
+    "dueLabelInDays": "In {count} days",
+    "reportedProgress": "Reported progress",
+    "reportedProgressHint": "Reported progress is independent of status"
   },
   "pagination": {
     "pageInfo": "Page {current} of {max}",
@@ -577,7 +605,7 @@
     "errorFailed": "Failed to create issue"
   },
   "advancedFilters": {
-    "toggleBtn": "⚙️ Filters",
+    "toggleBtn": "Advanced filters",
     "statusLabel": "Status",
     "priorityLabel": "Priority",
     "flagsLabel": "Flags",
@@ -604,8 +632,8 @@
     "clearBtn": "Clear"
   },
   "export": {
-    "csvBtn": "📥 CSV",
-    "printBtn": "🖨️ Print",
+    "csvBtn": "CSV",
+    "printBtn": "Print",
     "reportTitle": "Issues Report",
     "generatedAt": "Generated: {date}",
     "printBtnAction": "Print",
@@ -628,6 +656,7 @@
       "View": "View"
     },
     "keys": {
+      "commands": "Open the command palette",
       "j_desc": "Move cursor down",
       "k_desc": "Move cursor up",
       "Enter_desc": "Open selected item",
@@ -1154,7 +1183,10 @@
     "placeholder": "e.g. Blocked + High Priority",
     "noViews": "No saved views yet.",
     "reorder": "Reorder",
-    "done": "Done"
+    "done": "Done",
+    "sessionPresets": "Session presets",
+    "presetName": "Preset name",
+    "saveForSession": "Save for session"
   },
   "recurringTickets": {
     "title": "Recurring Tickets",
@@ -1229,5 +1261,16 @@
     "colError": "Last Error",
     "projectIdPlaceholder": "Leave blank to derive from Parent Issue ID",
     "projectIdHint": "Optional — if left blank, looked up from the Parent Issue's own Redmine project on save."
+  },
+  "commands": {
+    "title": "Commands",
+    "find": "Find a command",
+    "placeholder": "Search actions and saved views",
+    "none": "No matching commands",
+    "newIssue": "New issue",
+    "resetFilters": "Reset filters",
+    "shortcuts": "Keyboard shortcuts",
+    "reports": "Reports",
+    "view": "View"
   }
 }
