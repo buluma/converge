@@ -228,6 +228,24 @@ body:has(.queue-dashboard) .app-nav { background: var(--card); }
 .status-select[data-tone="blocked"] { --tone: var(--warn-strong); }
 .status-select[data-tone="done"] { --tone: var(--ok); }
 .status-select[data-tone="progress"] { --tone: var(--info, #18549b); }
+/* Inset the chevron by the same amount as the label. Keep native arrows in forced colors. */
+@media (forced-colors: none) {
+  .queue-dashboard :is(.filters-panel, .queue-tools, .commands, .pagination-bar, .status-cell, .pt-line, .pt-results, .pt-drawer) select:not([multiple]):not([size]) {
+    --inset: .65rem;
+    appearance: none;
+    padding-left: var(--inset);
+    padding-right: calc(var(--inset) + 1.25em);
+    background-image:
+      linear-gradient(45deg, transparent 40%, currentColor 42% 58%, transparent 60%),
+      linear-gradient(-45deg, transparent 40%, currentColor 42% 58%, transparent 60%);
+    background-size: .35em .35em;
+    background-position: right calc(var(--inset) + .35em) center, right var(--inset) center;
+    background-repeat: no-repeat;
+  }
+  .queue-dashboard :is(.status-cell, .pagination-bar, .pt-pages, .pt-results) select:not([multiple]):not([size]) {
+    --inset: .5rem;
+  }
+}
 .queue-dashboard .status-select option { background: var(--card); color: var(--ink); }
 .queue-dashboard .status-dot { display: none; }
 .queue-dashboard .issues-table :is(.priority-badge, .due-badge) { background: transparent; font-size: .78rem; padding: 0; }
