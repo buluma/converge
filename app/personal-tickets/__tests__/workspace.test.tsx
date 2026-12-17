@@ -22,7 +22,7 @@ const rows: Ticket[] = Array.from({ length: 105 }, (_, i) => ({
   id: "ticket-" + i, localIssueNumber: 210 - i, redmineIssueId: i === 0 ? 42 : null,
   subject: i % 2 ? "[Email] Re: Review the weekly deployment and verify the network" : "Weekly support " + i,
   description: "From: Alex Smith\nFollow up " + i, priority: i % 2 ? "Urgent" : "Normal",
-  tracker: "Task", statusName: "New", createdAt: "2026-12-17T10:00:00Z", updatedAt: "2026-12-17T10:00:00Z",
+  tracker: "Task", statusName: "New", options: ["New", "Resolved", "Closed"], createdAt: "2026-12-17T10:00:00Z", updatedAt: "2026-12-17T10:00:00Z",
   authorName: null, startDate: null, dueDate: i % 2 || i === 104 ? null : "2026-12-18", doneRatio: 0,
   estimatedHours: null, personalFiles: [], plan: {},
 }));
@@ -150,4 +150,35 @@ it("closes unchanged drafts without writing activity", async () => {
   fireEvent.click(screen.getByText("Save changes"));
   expect(fetcher).toHaveBeenCalledOnce();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("uses the time entry version when archiving a previously selected ticket", async () => {
+  const updatedAt = "2026-12-17T11:00:00.000Z";
+  const fetcher = vi.fn(async (url: string, _init: RequestInit) => Response.json(
+    url.endsWith("/time") ? { updatedAt } : { issue: { journals: [], timeEntries: [] } }
+  ));
+  vi.stubGlobal("fetch", fetcher);
+  mount("timed");
+  fireEvent.click(screen.getByLabelText("Select L-208"));
+  fireEvent.click(screen.getByText("Weekly support 2"));
+  await screen.findByText("No changes yet.");
+  fireEvent.change(screen.getByLabelText("Hours"), { target: { value: "1" } });
+  fireEvent.click(screen.getByText("Log time"));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByText("Close"));
+  fireEvent.change(screen.getByLabelText("Bulk action"), { target: { value: "Archive" } });
+  fireEvent.click(screen.getByText("Apply"));
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+  const form = fetcher.mock.calls.find(([url]) => url.endsWith("/workspace"))![1].body as FormData;
+  expect(JSON.parse(String(form.get("command"))).versions).toEqual({ "ticket-2": updatedAt });
+});
+
+it("prefers Closed over Resolved for row completion", async () => {
+  const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ count: 1 }));
+  vi.stubGlobal("fetch", fetcher);
+  mount("complete");
+  fireEvent.click(screen.getByLabelText("Complete L-208"));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  const form = fetcher.mock.calls[0][1].body as FormData;
+  expect(JSON.parse(String(form.get("command"))).changes.statusName).toBe("Closed");
 });

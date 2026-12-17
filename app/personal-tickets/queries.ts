@@ -1,8 +1,9 @@
 import { toIssueView } from "@/src/lib/issue-shape";
 import { Prisma } from "@/src/generated/prisma/client";
 import { prisma } from "@/src/lib/db";
-import { calendarDay, catalogClosure, isMail, sender, type Ticket } from "./tickets";
-import { ticketPage, type PageRequest } from "./pages";
+import { calendarDay, catalogClosure, isMail, sender, threadKey, type Ticket } from "./tickets";
+import { listIds, searchPattern } from "./list-query";
+import { ticketPage, type PageRequest, type TicketPage, type ListRows } from "./pages";
 
 function isLegacyPrismaIssueShapeError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -20,9 +21,10 @@ function isLegacyPrismaIssueShapeError(error: unknown): boolean {
   );
 }
 
-function isDbStatementTimeout(error: unknown): boolean {
+export function isDbStatementTimeout(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return message.includes("statement timeout") || message.includes("code: \"57014\"") || message.includes("P2024");
+  return (typeof error === "object" && error !== null && "code" in error && ["57014", "P2024"].includes(String(error.code)))
+    || message.includes("statement timeout") || message.includes("code: \"57014\"") || message.includes("P2024");
 }
 
 const fields = {
@@ -42,7 +44,7 @@ async function batch(userId: string, after: string) {
       ...page, where: { ...where, source: "local" }, select: summary,
     });
   } catch (error) {
-    if (isDbStatementTimeout(error)) throw new Error("Loading personal tickets timed out");
+    if (isDbStatementTimeout(error)) throw error;
     if (!isLegacyPrismaIssueShapeError(error)) throw error;
     const legacy = await prisma.issue.findMany({
       ...page, where: { ...where, redmineIssueId: null }, select: fields,
@@ -61,36 +63,71 @@ function serialize({ personalPlan, allowedStatusesJson, ...issue }: Summary, tim
   };
 }
 
-export async function loadPersonalTickets(userId: string, request: PageRequest) {
+async function loadListRows(userId: string, request: PageRequest): Promise<ListRows | null> {
+  const page = await listIds(userId, request);
+  if (!page) return null;
+  const { ids, ...pagination } = page;
+  const where = { userId, source: "local" };
+  const items = await prisma.issue.findMany({
+    where: { ...where, id: { in: ids } }, select: summary,
+  });
+  const byId = new Map(items.map(item => [item.id, serialize(item, request.timeZone)]));
+  const rows = ids.map(id => byId.get(id)).filter((row): row is Ticket => !!row);
+  const children = await prisma.issue.findMany({
+    where: { ...where, personalPlan: { parentId: { in: ids }, archived: false } }, select: summary,
+  });
+  const replies: Record<string, number> = {};
+  const mail = rows.filter(isMail);
+  if (mail.length) {
+    const subjects = await prisma.$queryRaw<{ subject: string }[]>`
+      SELECT i.subject FROM "Issue" i LEFT JOIN "PersonalPlan" p ON p."issueId" = i.id
+      WHERE i."userId" = ${userId} AND i.source = 'local' AND COALESCE(p.archived, FALSE) = FALSE
+        AND (p.email OR LOWER(i.subject) LIKE '[email]%')
+    `;
+    const counts = new Map<string, number>();
+    for (const { subject } of subjects) {
+      const key = threadKey(subject);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const row of mail) replies[row.id] = counts.get(threadKey(row.subject)) ?? 0;
+  }
+  return { ...pagination, rows, replies, children: children.map(row => serialize(row, request.timeZone)) };
+}
+
+async function overview(userId: string, request: PageRequest) {
   const issues: Ticket[] = [];
-  const search = request.filters.search.trim().toLowerCase();
-  const matches = new Set<string>();
   let after = "";
-  // Compute cross-page filters and counts from summaries, retaining no message bodies.
   for (;;) {
     const items = await batch(userId, after);
     for (const item of items) issues.push(serialize(item, request.timeZone));
-    if (search && items.length) {
-      // Both providers support LIKE with an explicit escape character. Only matching IDs leave the database.
-      const pattern = "%" + search.replace(/[!%_]/g, "!$&") + "%";
-      const hits = await prisma.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "Issue"
-        WHERE "userId" = ${userId} AND "id" IN (${Prisma.join(items.map(row => row.id))})
-          AND LOWER("description") LIKE ${pattern} ESCAPE '!'
-      `;
-      for (const hit of hits) matches.add(hit.id);
-    }
     if (items.length < 250) break;
     after = items[items.length - 1].id;
   }
-  const result = ticketPage(issues, request, matches);
+  const search = request.filters.search.trim();
+  const hits = search ? await prisma.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Issue" WHERE "userId" = ${userId}
+      AND LOWER("description") LIKE ${searchPattern(search)} ESCAPE '!'
+  ` : [];
+  return ticketPage(issues, request, new Set(hits.map(row => row.id)));
+}
+
+export function loadPersonalTickets(userId: string, request: PageRequest & { rowsOnly?: false }): Promise<TicketPage>;
+export function loadPersonalTickets(userId: string, request: PageRequest): Promise<TicketPage | ListRows>;
+export async function loadPersonalTickets(userId: string, request: PageRequest) {
+  let result: TicketPage | ListRows | null = null;
+  if (request.rowsOnly) {
+    try { result = await loadListRows(userId, request); }
+    catch (error) { if (!isLegacyPrismaIssueShapeError(error)) throw error; }
+  }
+  result ??= await overview(userId, request);
   const mail = result.rows.filter(isMail);
-  if (mail.length) {
+  for (let i = 0; i < mail.length; i += 100) {
+    const chunk = mail.slice(i, i + 100);
     const bodies = await prisma.issue.findMany({
-      where: { userId, id: { in: mail.map(row => row.id) } }, select: { id: true, description: true },
+      where: { userId, id: { in: chunk.map(row => row.id) } }, select: { id: true, description: true },
     });
     const byId = new Map(bodies.map(row => [row.id, row.description]));
-    for (const row of mail) row.authorName = sender({ ...row, description: byId.get(row.id) ?? null });
+    for (const row of chunk) row.authorName = sender({ ...row, description: byId.get(row.id) ?? null });
   }
   return result;
 }
@@ -116,11 +153,13 @@ export async function loadTicket(userId: string, id: string, timeZone: string) {
 
 export async function parentChoices(userId: string, search: string) {
   const number = Number(search.replace(/^L-/i, ""));
-  return prisma.issue.findMany({
-    where: { userId, source: "local", redmineIssueId: null, OR: [
-      { subject: { contains: search } },
-      ...(Number.isInteger(number) && number > 0 && number <= 2147483647 ? [{ localIssueNumber: number }] : []),
-    ] },
-    take: 30, orderBy: { createdAt: "desc" }, select: { id: true, subject: true, localIssueNumber: true },
-  });
+  const pattern = searchPattern(search);
+  const byNumber = Number.isInteger(number) && number > 0 && number <= 2147483647
+    ? Prisma.sql`OR "localIssueNumber" = ${number}` : Prisma.empty;
+  return prisma.$queryRaw<{ id: string; subject: string; localIssueNumber: number | null }[]>`
+    SELECT "id", "subject", "localIssueNumber" FROM "Issue"
+    WHERE "userId" = ${userId} AND "source" = 'local' AND "redmineIssueId" IS NULL
+      AND (LOWER("subject") LIKE ${pattern} ESCAPE '!' ${byNumber})
+    ORDER BY "createdAt" DESC, "id" DESC LIMIT 30
+  `;
 }

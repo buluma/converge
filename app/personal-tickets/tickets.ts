@@ -1,9 +1,8 @@
 import { isDoneStatus, isInProgressStatus } from "@/src/lib/issue-utils";
 
-export const priorities = ["Low", "Normal", "High", "Urgent", "Immediate"];
-export const trackers = ["Task", "Ticket", "Subtask", "Bug", "Feature", "Support"];
-export const statuses = ["New", "In Progress", "Resolved", "Feedback", "Closed", "Pause", "Hold"];
-export const views = ["All", "Inbox", "Today", "Upcoming", "Overdue", "Completed", "Open", "In Progress", "Snoozed", "Archived"] as const;
+import { priorities, type views } from "@/src/lib/personal-ticket-options";
+export { priorities };
+export { trackers, statuses, views } from "@/src/lib/personal-ticket-options";
 export type View = typeof views[number];
 export type Plan = {
   pinned?: boolean;
@@ -145,7 +144,10 @@ export function filterTickets(tickets: Ticket[], filters: Filters, today: string
       .some(value => value?.toLowerCase().includes(search.toLowerCase().trim()));
   }).sort((a, b) => {
     if (!!a.plan.pinned !== !!b.plan.pinned) return a.plan.pinned ? -1 : 1;
-    if (sort === "Priority") return priorities.indexOf(b.priority || "Normal") - priorities.indexOf(a.priority || "Normal");
+    if (sort === "Priority") {
+      const difference = priorities.indexOf(b.priority || "Normal") - priorities.indexOf(a.priority || "Normal");
+      if (difference) return difference;
+    }
     if (sort === "Due date") return (a.dueDate || "z").localeCompare(b.dueDate || "z");
     if (sort === "Activity") return b.updatedAt.localeCompare(a.updatedAt);
     return b.createdAt.localeCompare(a.createdAt);

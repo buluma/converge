@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { NextRequest } from "next/server";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +26,10 @@ beforeAll(async () => {
   for (const id of ["owner", "other"]) {
     await db.user.create({ data: { id, emailOrUsername: id, displayName: id } });
   }
+  await db.issue.createMany({ data: Array.from({ length: 105 }, (_, i) => ({
+    userId: "owner", source: "local", subject: "Page fixture " + i, description: "Details " + i,
+    updatedOnRemote: new Date(), statusName: "New", statusId: 1, createdAt: new Date(2025, 1, i + 1),
+  })) });
 }, 30000);
 afterAll(async () => {
   await db.$disconnect();
@@ -39,7 +44,7 @@ async function send(command: object, file?: File) {
   }
   form.set("command", JSON.stringify(command));
   if (file) form.set("file", file);
-  return POST(new Request("http://localhost/", { method: "POST", body: form }));
+  return POST(new NextRequest("http://localhost/", { method: "POST", body: form }));
 }
 
 async function create(subject: string) {
@@ -69,7 +74,7 @@ it("advances a repeating ticket exactly once and keeps its files private", async
   expect(res.status).toBe(200);
   const { id } = await res.json();
   const file = await db.personalFile.findFirstOrThrow({ where: { issueId: id } });
-  const download = () => GET(new Request("http://localhost/?file=" + file.id));
+  const download = () => GET(new NextRequest("http://localhost/?file=" + file.id));
   expect(await (await download()).text()).toBe("test");
   for (const statusName of ["Closed", "New", "Closed"]) {
     expect((await send({ action: "edit", ids: [id], changes: { statusName } })).status).toBe(200);
@@ -94,7 +99,7 @@ it("rejects parent cycles and merges reversibly without losing source issues", a
 });
 
 function assistant(ids: string[], daily: boolean) {
-  return ask(new Request("http://localhost/", { method: "POST", body: JSON.stringify({ ids, daily }) }));
+  return ask(new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify({ ids, daily }) }));
 }
 
 it("excludes descriptions from daily briefs and rejects invalid assistant proposals", async () => {
@@ -148,11 +153,7 @@ it("uses custom closure flags for completion and legacy local dates for repeats"
 it("pages results on the server, searches beyond 100 and loads full details only on demand", async () => {
   const { POST: list } = await import("../issues/local/list/route");
   const { defaults } = await import("@/app/personal-tickets/tickets");
-  const request = (body: object) => list(new Request("http://localhost/", { method: "POST", body: JSON.stringify(body) }));
-  await db.issue.createMany({ data: Array.from({ length: 105 }, (_, i) => ({
-    userId: "owner", source: "local", subject: "Page fixture " + i, description: "Details " + i,
-    updatedOnRemote: new Date(), statusName: "New", statusId: 1, createdAt: new Date(2025, 1, i + 1),
-  })) });
+  const request = (body: object) => list(new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify(body) }));
   const page = { filters: { ...defaults, search: "page fixture" }, page: 6, pageSize: 20, today: "2026-12-17", timeZone: "Africa/Nairobi" };
   const data = await (await request(page)).json();
   expect(data.total).toBe(105);
@@ -163,7 +164,9 @@ it("pages results on the server, searches beyond 100 and loads full details only
   expect(found.total).toBe(1);
   const detail = await (await request({ ticket: found.rows[0].id, timeZone: page.timeZone })).json();
   expect(detail.ticket.description).toBe("Details 0");
-  const foreign = await db.issue.findFirstOrThrow({ where: { userId: "other" } });
+  const foreign = await db.issue.create({ data: {
+    userId: "other", source: "local", subject: "Private", statusId: 1, statusName: "New", updatedOnRemote: new Date(),
+  } });
   expect((await request({ ticket: foreign.id, timeZone: page.timeZone })).status).toBe(404);
 });
 
@@ -171,7 +174,7 @@ it("advances the editor version when logging time and rejects stale time mutatio
   const { POST: logTime } = await import("../issues/local/[id]/time/route");
   const id = await create("Time tracking");
   const row = await db.issue.findUniqueOrThrow({ where: { id } });
-  const log = () => logTime(new Request("http://localhost/", {
+  const log = () => logTime(new NextRequest("http://localhost/", {
     method: "POST", body: JSON.stringify({ hours: 1, version: row.updatedAt.toISOString() }),
   }), { params: Promise.resolve({ id }) });
   const result = await (await log()).json();
@@ -179,4 +182,87 @@ it("advances the editor version when logging time and rejects stale time mutatio
   expect((await log()).status).toBe(409);
   expect(await db.timeEntry.count({ where: { issueId: id } })).toBe(1);
   expect((await send({ action: "edit", ids: [id], versions: { [id]: result.updatedAt }, changes: { subject: "Saved" } })).status).toBe(200);
+});
+
+it("clears references on both local deletion paths so former children can have children", async () => {
+  const { DELETE } = await import("../issues/local/[id]/route");
+  for (const fromDetail of [true, false]) {
+    const parent = await create("Parent");
+    const child = await create("Child");
+    const other = await create("Other");
+    const dependent = await create("Dependent");
+    await db.personalPlan.update({ where: { issueId: child }, data: { parentId: parent, nextId: parent } });
+    await db.personalPlan.update({ where: { issueId: other }, data: { mergedInto: parent, archived: true } });
+    const response = fromDetail ? await DELETE(new NextRequest("http://localhost/"), { params: Promise.resolve({ id: parent }) })
+      : await send({ action: "delete", ids: [parent] });
+    expect(response.ok).toBe(true);
+    expect((await send({ action: "edit", ids: [dependent], changes: { plan: { parentId: child } } })).ok).toBe(true);
+    expect(await db.personalPlan.findUnique({ where: { issueId: child } })).toMatchObject({ parentId: null, nextId: null });
+    expect(await db.personalPlan.findUnique({ where: { issueId: other } })).toMatchObject({ mergedInto: null, archived: false });
+  }
+});
+
+it("returns all filtered planning cards regardless of the list page", async () => {
+  const { POST: list } = await import("../issues/local/list/route");
+  const { defaults } = await import("@/app/personal-tickets/tickets");
+  for (const layout of ["Kanban", "Calendar"]) {
+    const result = await list(new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify({
+      layout, filters: { ...defaults, search: "Page fixture" }, today: "2026-12-17", timeZone: "UTC", page: 3, pageSize: 20,
+    }) }));
+    expect((await result.json()).rows).toHaveLength(105);
+  }
+});
+
+it("matches literal parent searches without case or wildcard surprises", async () => {
+  const { parentChoices } = await import("@/app/personal-tickets/queries");
+  const id = await create("Deploy Caddy 90%_");
+  expect(await parentChoices("owner", "deploy caddy")).toMatchObject([{ id }]);
+  expect(await parentChoices("owner", "90%_")).toMatchObject([{ id }]);
+  expect(await parentChoices("owner", "%_")).toHaveLength(1);
+});
+
+it("records operation timings and reports provider outages without logging ticket content", async () => {
+  const { trackFailure, trackSuccess } = await import("@/src/lib/telemetry");
+  const id = await create("Private title");
+  expect(trackSuccess).toHaveBeenLastCalledWith(expect.objectContaining({
+    event: "personal.workspace.succeeded", metricName: "personal_workspace_succeeded",
+    durationMetricName: "personal_workspace_duration", durationMs: expect.any(Number),
+  }));
+  chat.mockRejectedValueOnce(new Error("Private title"));
+  expect((await assistant([id], false)).status).toBe(503);
+  expect(trackFailure).toHaveBeenLastCalledWith(expect.objectContaining({
+    event: "personal.assistant.failed", metricTags: { operation: "suggest" },
+  }));
+  expect(String(vi.mocked(trackFailure).mock.calls.at(-1)?.[0].error)).not.toContain("Private title");
+});
+
+it("only hydrates the requested list rows for a filtered search", async () => {
+  const { loadPersonalTickets } = await import("@/app/personal-tickets/queries");
+  const { defaults } = await import("@/app/personal-tickets/tickets");
+  const reads = vi.spyOn(db.issue, "findMany");
+  try {
+    const page = await loadPersonalTickets("owner", {
+      rowsOnly: true, filters: { ...defaults, search: "Page fixture" }, page: 2, pageSize: 20, today: "2026-12-17", timeZone: "UTC",
+    });
+    expect(page.total).toBe(105);
+    expect(page.rows[0].subject).toBe("Page fixture 84");
+    const sorted = await loadPersonalTickets("owner", {
+      rowsOnly: true, filters: { ...defaults, search: "Details 104", sort: "Priority", tracker: "Ticket", source: "Manual" },
+      page: 1, pageSize: 20, today: "2026-12-17", timeZone: "UTC",
+    });
+    expect(sorted.rows.map(row => row.subject)).toEqual(["Page fixture 104"]);
+    for (const result of reads.mock.results) expect((await result.value).length).toBeLessThanOrEqual(20);
+  } finally { reads.mockRestore(); }
+});
+
+it("returns a retryable error instead of an empty inbox after a database timeout", async () => {
+  const { POST: list } = await import("../issues/local/list/route");
+  const { defaults } = await import("@/app/personal-tickets/tickets");
+  const read = vi.spyOn(db, "$queryRaw").mockRejectedValueOnce(new Error("statement timeout"));
+  try {
+    const response = await list(new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify({
+      rowsOnly: true, filters: defaults, today: "2026-12-17", timeZone: "UTC", page: 1, pageSize: 20,
+    }) }));
+    expect(response.status).toBe(503);
+  } finally { read.mockRestore(); }
 });

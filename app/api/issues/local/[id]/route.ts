@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/src/lib/auth";
+import { detachPersonalLinks } from "@/src/lib/personal-links";
 import { prisma } from "@/src/lib/db";
 import { z } from "zod";
 import { Prisma } from "@/src/generated/prisma/client";
@@ -158,7 +159,10 @@ export async function DELETE(
     }
 
     // Cascade delete handled by Prisma @relation onDelete: Cascade
-    await prisma.issue.delete({ where: { id } });
+    await prisma.$transaction(async tx => {
+      await detachPersonalLinks(tx, user.id, [id]);
+      await tx.issue.delete({ where: { id, userId: user.id, source: "local" } });
+    }, { isolationLevel: "Serializable" });
 
     return NextResponse.json({ success: true });
   } catch (error) {

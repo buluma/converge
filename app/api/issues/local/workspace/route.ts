@@ -1,4 +1,6 @@
-import { z } from "zod";
+import { personalCommandSchema, personalPlanSchema, personalTimeZoneSchema, type PersonalCommand, type PersonalChanges as Changes } from "@/src/lib/schemas";
+import { NextRequest, NextResponse } from "next/server";
+import { detachPersonalLinks } from "@/src/lib/personal-links";
 import { prisma } from "@/src/lib/db";
 import type { Prisma } from "@/src/generated/prisma/client";
 import { getAuthenticatedUserId } from "@/src/lib/auth";
@@ -9,29 +11,6 @@ import { redmineCatalogScope } from "@/src/lib/redmine-scope";
 import { toIssueView } from "@/src/lib/issue-shape";
 import { calendarDay, catalogClosure, isComplete, nextDate, statuses } from "@/app/personal-tickets/tickets";
 
-const id = z.string().min(1).max(128);
-const date = z.string().date().nullable();
-const planSchema = z.object({
-  tags: z.string().max(500), pinned: z.boolean(), archived: z.boolean(), triaged: z.boolean(),
-  snooze: date, reminder: date, parentId: id.nullable(),
-  repeat: z.enum(["daily", "weekly", "monthly"]).nullable(),
-}).partial().strict();
-const fields = z.object({
-  subject: z.string().trim().min(1).max(500), description: z.string().max(100000).nullable(),
-  priority: z.string().min(1).max(80), tracker: z.string().min(1).max(80),
-  statusName: z.string().min(1).max(80), doneRatio: z.number().int().min(0).max(100),
-  estimatedHours: z.number().min(0).max(100000).nullable(), startDate: date, dueDate: date,
-  plan: planSchema,
-}).partial().strict();
-const ids = z.array(id).min(1).max(100);
-const versions = z.record(id, z.string().datetime());
-const command = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("create"), changes: fields.extend({ subject: z.string().trim().min(1).max(500) }) }),
-  z.object({ action: z.literal("edit"), versions, ids, changes: fields }),
-  z.object({ action: z.literal("merge"), versions, ids: ids.min(2), target: id }),
-  z.object({ action: z.literal("delete"), versions, ids }),
-]);
-type Changes = z.infer<typeof fields>;
 type Transaction = Prisma.TransactionClient;
 class Invalid extends Error {}
 class Conflict extends Error {}
@@ -82,7 +61,7 @@ async function checkParent(tx: Transaction, userId: string, parent: string, chil
   }
 }
 
-async function apply(tx: Transaction, userId: string, op: z.infer<typeof command>, timeZone: string, file?: File) {
+async function apply(tx: Transaction, userId: string, op: PersonalCommand, timeZone: string, file?: File) {
   if ("changes" in op && op.changes.plan?.parentId) {
     await checkParent(tx, userId, op.changes.plan.parentId, "ids" in op ? op.ids : []);
   }
@@ -96,8 +75,7 @@ async function apply(tx: Transaction, userId: string, op: z.infer<typeof command
   if (rows.length !== op.ids.length) throw new Invalid("Select only your own local tickets");
   if (rows.some(row => op.versions[row.id] !== row.updatedAt.toISOString())) throw new Conflict();
   if (op.action === "delete") {
-    await tx.personalPlan.updateMany({ where: { issue: { userId }, parentId: { in: op.ids } }, data: { parentId: null } });
-    await tx.personalPlan.updateMany({ where: { issue: { userId }, mergedInto: { in: op.ids } }, data: { mergedInto: null, archived: false } });
+    await detachPersonalLinks(tx, userId, op.ids);
     return tx.issue.deleteMany({ where });
   }
   if (op.action === "merge" && (!op.ids.includes(op.target) || rows.some(row => row.personalPlan?.archived))) {
@@ -143,7 +121,7 @@ async function apply(tx: Transaction, userId: string, op: z.infer<typeof command
         tracker: data.tracker ?? row.tracker ?? "Task", priority: data.priority ?? row.priority ?? "Normal",
         estimatedHours: data.estimatedHours === undefined ? row.estimatedHours : data.estimatedHours,
         dueDate: nextDate(due, repeat), startDate: start ? nextDate(start, repeat) : null,
-        plan: { repeat: planSchema.shape.repeat.parse(repeat), tags: plan.tags ?? previous?.tags,
+        plan: { repeat: personalPlanSchema.shape.repeat.parse(repeat), tags: plan.tags ?? previous?.tags,
           parentId: plan.parentId === undefined ? previous?.parentId : plan.parentId },
       });
       nextId = next.id;
@@ -168,44 +146,52 @@ async function apply(tx: Transaction, userId: string, op: z.infer<typeof command
   return { count: rows.length };
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return jsonError("Unauthorized", 401);
   if (isRateLimited({ key: "personal:" + userId, max: 90, windowMs: 60000 }).limited) return jsonError("Try again shortly", 429);
+  const started = Date.now();
   try {
     const multipart = request.headers.get("content-type")?.startsWith("multipart/form-data");
     const form = multipart ? await request.formData() : null;
     const file = form?.get("file");
     if (file && (!(file instanceof File) || file.size > 5 * 1024 * 1024 || !file.name.trim())) return jsonError("Invalid file or over 5 MB");
     const input = form ? JSON.parse(String(form.get("command"))) : await request.json();
-    const timeZone = input?.timeZone ?? "UTC";
-    if (typeof timeZone !== "string") return jsonError("Invalid time zone");
-    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { return jsonError("Invalid time zone"); }
-    const parsed = command.safeParse(input);
+    const zone = personalTimeZoneSchema.safeParse(input?.timeZone ?? "UTC");
+    if (!zone.success) return jsonError("Invalid time zone");
+    const timeZone = zone.data;
+    const parsed = personalCommandSchema.safeParse(input);
     if (!parsed.success) return jsonError("Check the selected tickets and field values");
     const result = await prisma.$transaction(tx => apply(tx, userId, parsed.data, timeZone, file instanceof File ? file : undefined),
       { isolationLevel: "Serializable", timeout: 20000 });
-    trackSuccess({ event: "personal.saved", metricName: "personal_saved", data: { action: parsed.data.action } });
-    return Response.json(result);
+    trackSuccess({
+      event: "personal.workspace.succeeded", metricName: "personal_workspace_succeeded",
+      durationMetricName: "personal_workspace_duration", durationMs: Date.now() - started,
+      metricTags: { action: parsed.data.action },
+    });
+    return NextResponse.json(result);
   } catch (error) {
     if (error instanceof SyntaxError) return jsonError("Invalid request body");
     if (error instanceof Invalid) return jsonError(error.message);
     if (error instanceof Conflict || (error && typeof error === "object" && "code" in error && ["P2002", "P2025", "P2034"].includes(String(error.code)))) {
       return jsonError("Tickets changed. Refresh and try again.", 409);
     }
-    trackFailure({ event: "personal.failed", metricName: "personal_failed", error });
+    trackFailure({
+      event: "personal.workspace.failed", metricName: "personal_workspace_failed", error,
+      durationMetricName: "personal_workspace_duration", durationMs: Date.now() - started,
+    });
     return jsonError("Unable to save tickets", 500);
   }
 }
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return jsonError("Unauthorized", 401);
   const key = new URL(request.url).searchParams.get("file");
   if (!key) return jsonError("Missing file");
   const file = await prisma.personalFile.findFirst({ where: { id: key, issue: { userId, source: "local", redmineIssueId: null } } });
   if (!file) return jsonError("File not found", 404);
-  return new Response(file.content, { headers: {
+  return new NextResponse(file.content, { headers: {
     "Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
     "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(file.filename),
   } });

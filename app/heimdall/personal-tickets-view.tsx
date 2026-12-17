@@ -56,7 +56,7 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
     setPage("1");
   };
   const { data, loading, failed, retry } = useTicketPage(initial, initialNow, {
-    filters, today, timeZone, page: Math.max(1, Number(pageNumber) || 1), pageSize,
+    filters, today, timeZone, layout, page: Math.max(1, Number(pageNumber) || 1), pageSize,
   });
   const { rows, total, maxPage, page, start, reminders, count } = data;
   const busy = saving || refreshing || opening;
@@ -190,7 +190,7 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
           </select>}
         </div>
         <FiltersBar choices={data.choices} userId={userId} filters={filters} update={update} visible={visible} setColumns={setColumns} />
-        {total > 0 && (
+        {layout === "List" && total > 0 && (
           <div className="pt-line pt-pages">
             <span>{t("pagination.showing", { start: start + 1, end: Math.min(start + pageSize, total), total })}</span>
             <button type="button" disabled={page === 1} onClick={() => setPage(String(page - 1))} aria-label="Previous page">‹</button>
@@ -222,8 +222,12 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
             }} />}
       </fieldset>
       {editor && <PersonalTicketCreateForm key={editor.ticket ? "edit:" + editor.ticket.id : "create:" + (editor.parent ?? "")} issues={editor.related ?? []} {...editor}
-        onLogged={updatedAt => setEditor(current => current?.ticket && current.ticket.id === editor.ticket?.id
-          ? { ...current, ticket: { ...current.ticket, updatedAt } } : current)}
+        onLogged={updatedAt => {
+          const id = editor.ticket?.id;
+          select(current => current.map(row => row.id === id ? { ...row, updatedAt } : row));
+          setEditor(current => current?.ticket && current.ticket.id === id
+            ? { ...current, ticket: { ...current.ticket, updatedAt } } : current);
+        }}
         busy={busy} error={error} save={save} close={() => { setEditor(undefined); setError(""); }} open={open} subtask={subtask} />}
     </>
   );

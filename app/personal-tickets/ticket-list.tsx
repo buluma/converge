@@ -79,7 +79,8 @@ export function TicketList({ rows, all, replies: counts, visible, togglePage, se
         <tbody>{rows.map(ticket => {
           const { id, plan, localIssueNumber, redmineIssueId } = ticket;
           const done = isComplete(ticket);
-          const closed = ticket.options?.find(name => isComplete(ticket, name)) ?? "Closed";
+          const closed = ticket.options?.includes("Closed") && isComplete(ticket, "Closed")
+            ? "Closed" : ticket.options?.find(name => isComplete(ticket, name)) ?? "Closed";
           const reopened = ticket.options?.find(name => !isComplete(ticket, name)) ?? "New";
           const replies = counts[id] ?? 0;
           const subtasks = children.get(id) || [];
