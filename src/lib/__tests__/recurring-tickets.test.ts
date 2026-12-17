@@ -541,6 +541,73 @@ describe("closeInstance", () => {
   it("throws when the instance has no linked local issue", async () => {
     await expect(closeInstance(fakeInstance({ issueId: null }), fakeClient())).rejects.toThrow();
   });
+
+  it("counts a missing local issue as a failed close attempt, so it stops retrying at the cap", async () => {
+    const client = fakeClient();
+
+    await expect(closeInstance(fakeInstance({ issueId: null }), client)).rejects.toThrow("no linked local issue");
+
+    expect(mockInstanceUpdate).toHaveBeenCalledWith({
+      where: { id: "instance-1" },
+      data: {
+        status: "close_failed",
+        lastError: expect.stringContaining("no linked local issue"),
+        closeAttempts: { increment: 1 },
+      },
+    });
+    expect(client.updateIssueStatus).not.toHaveBeenCalled();
+  });
+
+  it("counts a failed time-entry correction step as a failed close attempt and rethrows", async () => {
+    mockApplyTimeEntries.mockRejectedValue(new RedmineError(429, ""));
+    const client = fakeClient();
+
+    await expect(closeInstance(fakeInstance(), client)).rejects.toThrow("429");
+
+    expect(mockInstanceUpdate).toHaveBeenCalledWith({
+      where: { id: "instance-1" },
+      data: {
+        status: "close_failed",
+        lastError: expect.stringContaining("429"),
+        closeAttempts: { increment: 1 },
+      },
+    });
+    expect(client.updateIssueStatus).not.toHaveBeenCalled();
+  });
+
+  it("counts a failed WakaTime push as a failed close attempt and rethrows", async () => {
+    mockTimeEntryFindMany.mockResolvedValue([
+      { id: "te-1", hours: 1, activityId: 9, comments: null, spentOn: new Date(Date.UTC(2026, 6, 14)) },
+    ]);
+    const client = fakeClient({
+      addTimeEntry: vi.fn().mockRejectedValue(new RedmineError(429, "")),
+    });
+
+    await expect(closeInstance(fakeInstance(), client)).rejects.toThrow("429");
+
+    expect(mockInstanceUpdate).toHaveBeenCalledWith({
+      where: { id: "instance-1" },
+      data: {
+        status: "close_failed",
+        lastError: expect.stringContaining("429"),
+        closeAttempts: { increment: 1 },
+      },
+    });
+    expect(client.updateIssueStatus).not.toHaveBeenCalled();
+  });
+
+  it("rethrows the original error even when recording the failed attempt also fails", async () => {
+    mockApplyTimeEntries.mockRejectedValue(new Error("redmine unreachable"));
+    mockInstanceUpdate.mockRejectedValueOnce(new Error("db down"));
+
+    await expect(closeInstance(fakeInstance(), fakeClient())).rejects.toThrow("redmine unreachable");
+
+    expect(mockLogEvent).toHaveBeenCalledWith(
+      "recurring_tickets.close_attempt_record_failed",
+      expect.objectContaining({ instanceId: "instance-1" }),
+      "error",
+    );
+  });
 });
 
 describe("runRecurringTicketsTick", () => {
