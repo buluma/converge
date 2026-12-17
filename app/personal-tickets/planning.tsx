@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { isDoneStatus, isInProgressStatus } from "@/src/lib/issue-utils";
+import { isInProgressStatus } from "@/src/lib/issue-utils";
 import { StatusControl, TicketTitle, type TicketActions } from "./ticket-list";
-import { dueText, type Ticket } from "./tickets";
+import { isComplete, dueText, type Ticket } from "./tickets";
 
 type Props = Pick<TicketActions, "today" | "edit" | "open"> & { tickets: Ticket[] };
 
@@ -9,7 +9,7 @@ export function Board({ tickets, today, edit, open }: Props) {
   const lanes = ["Open", "In Progress", "Completed"];
   return <div className="pt-board">
     {lanes.map((name, index) => {
-      const lane = tickets.filter(ticket => (isDoneStatus(ticket.statusName) ? 2 : isInProgressStatus(ticket.statusName) ? 1 : 0) === index);
+      const lane = tickets.filter(ticket => (isComplete(ticket) ? 2 : isInProgressStatus(ticket.statusName) ? 1 : 0) === index);
       return <section key={name}>
         <h2>{name} · {lane.length}</h2>
         {lane.map(ticket => <article key={ticket.id}>

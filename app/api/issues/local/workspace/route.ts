@@ -5,10 +5,9 @@ import { getAuthenticatedUserId } from "@/src/lib/auth";
 import { jsonError } from "@/src/lib/http";
 import { isRateLimited } from "@/src/lib/rate-limit";
 import { trackFailure, trackSuccess } from "@/src/lib/telemetry";
-import { isDoneStatus } from "@/src/lib/issue-utils";
 import { redmineCatalogScope } from "@/src/lib/redmine-scope";
 import { toIssueView } from "@/src/lib/issue-shape";
-import { nextDate, statuses } from "@/app/personal-tickets/tickets";
+import { calendarDay, catalogClosure, isComplete, nextDate, statuses } from "@/app/personal-tickets/tickets";
 
 const id = z.string().min(1).max(128);
 const date = z.string().date().nullable();
@@ -25,15 +24,17 @@ const fields = z.object({
   plan: planSchema,
 }).partial().strict();
 const ids = z.array(id).min(1).max(100);
+const versions = z.record(id, z.string().datetime());
 const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), changes: fields.extend({ subject: z.string().trim().min(1).max(500) }) }),
-  z.object({ action: z.literal("edit"), ids, changes: fields }),
-  z.object({ action: z.literal("merge"), ids: ids.min(2), target: id }),
-  z.object({ action: z.literal("delete"), ids }),
+  z.object({ action: z.literal("edit"), versions, ids, changes: fields }),
+  z.object({ action: z.literal("merge"), versions, ids: ids.min(2), target: id }),
+  z.object({ action: z.literal("delete"), versions, ids }),
 ]);
 type Changes = z.infer<typeof fields>;
 type Transaction = Prisma.TransactionClient;
 class Invalid extends Error {}
+class Conflict extends Error {}
 
 function asDate(value: string | null | undefined) {
   return value ? new Date(value + "T00:00:00Z") : value;
@@ -81,7 +82,7 @@ async function checkParent(tx: Transaction, userId: string, parent: string, chil
   }
 }
 
-async function apply(tx: Transaction, userId: string, op: z.infer<typeof command>, file?: File) {
+async function apply(tx: Transaction, userId: string, op: z.infer<typeof command>, timeZone: string, file?: File) {
   if ("changes" in op && op.changes.plan?.parentId) {
     await checkParent(tx, userId, op.changes.plan.parentId, "ids" in op ? op.ids : []);
   }
@@ -93,6 +94,7 @@ async function apply(tx: Transaction, userId: string, op: z.infer<typeof command
   const where = { id: { in: op.ids }, userId, source: "local", redmineIssueId: null };
   const rows = await tx.issue.findMany({ where, include: { personalPlan: true } });
   if (rows.length !== op.ids.length) throw new Invalid("Select only your own local tickets");
+  if (rows.some(row => op.versions[row.id] !== row.updatedAt.toISOString())) throw new Conflict();
   if (op.action === "delete") {
     await tx.personalPlan.updateMany({ where: { issue: { userId }, parentId: { in: op.ids } }, data: { parentId: null } });
     await tx.personalPlan.updateMany({ where: { issue: { userId }, mergedInto: { in: op.ids } }, data: { mergedInto: null, archived: false } });
@@ -109,14 +111,24 @@ async function apply(tx: Transaction, userId: string, op: z.infer<typeof command
     const mergedInto = op.action === "merge" && !primary ? op.target : plan.archived === false ? null : undefined;
     const meta = { ...plan, mergedInto, archived: mergedInto ? true : plan.archived,
       email: previous?.email || /^\[email\]/i.test(row.subject) };
-    const due = data.dueDate === undefined ? row.dueDate?.toISOString().slice(0, 10) : data.dueDate;
-    const start = data.startDate === undefined ? row.startDate?.toISOString().slice(0, 10) : data.startDate;
+    const dates = { dueDate: calendarDay(row.dueDate, timeZone), startDate: calendarDay(row.startDate, timeZone) };
+    const due = data.dueDate === undefined ? dates.dueDate : data.dueDate;
+    const start = data.startDate === undefined ? dates.startDate : data.startDate;
     if (start && due && start > due && ("dueDate" in data || "startDate" in data)) throw new Invalid("Start must precede deadline");
     const repeat = plan.repeat === undefined ? previous?.repeat : plan.repeat;
     if (repeat && !due) throw new Invalid("Repeating tickets need a due date");
     const catalog = toIssueView(row).allowedStatuses;
-    if (data.statusName === "Closed" && data.doneRatio === 100 && catalog.length && !catalog.some(item => item.name === "Closed")) {
-      data.statusName = catalog.find(item => isDoneStatus(item.name))?.name ?? "Closed";
+    const workflow = { statusName: row.statusName, closedStatuses: catalogClosure(catalog) };
+    if (data.statusName === "Closed" && data.doneRatio === 100 && catalog.length && !catalog.some(item => item.name === "Closed" && isComplete(workflow, item.name))) {
+      data.statusName = catalog.find(item => isComplete(workflow, item.name))?.name;
+      if (!data.statusName) throw new Invalid("No completed status available");
+    }
+    if (op.action === "edit" && !file) {
+      const original = { ...row, ...dates };
+      const existingPlan = previous ?? { tags: "", pinned: false, archived: false, triaged: false };
+      const unchanged = (patch: object, values: Record<string, unknown>) =>
+        Object.entries(patch).every(([key, value]) => value === (values[key] ?? null));
+      if (unchanged(data, original) && unchanged(plan, existingPlan)) continue;
     }
     const status = data.statusName;
     const statusId = status === row.statusName ? row.statusId : status
@@ -125,7 +137,7 @@ async function apply(tx: Transaction, userId: string, op: z.infer<typeof command
     if (status && !statusId) throw new Invalid("Status unavailable for L-" + row.localIssueNumber);
 
     let nextId: string | undefined;
-    if (status && isDoneStatus(status) && !isDoneStatus(row.statusName) && repeat && due && !previous?.nextId && !plan.archived) {
+    if (status && isComplete(workflow, status) && !isComplete(workflow) && repeat && due && !previous?.nextId && !plan.archived) {
       const next = await createTicket(tx, userId, {
         subject: data.subject ?? row.subject, description: data.description === undefined ? row.description : data.description,
         tracker: data.tracker ?? row.tracker ?? "Task", priority: data.priority ?? row.priority ?? "Normal",
@@ -143,7 +155,8 @@ async function apply(tx: Transaction, userId: string, op: z.infer<typeof command
     await tx.issue.update({
       where: { id: row.id, userId, source: "local", redmineIssueId: null, updatedAt: row.updatedAt },
       data: {
-        ...data, statusId, priorityId: data.priority && data.priority !== row.priority ? null : undefined,
+        ...data, statusId, updatedAt: new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1)),
+        priorityId: data.priority && data.priority !== row.priority ? null : undefined,
         startDate: asDate(data.startDate), dueDate: asDate(data.dueDate), updatedOnRemote: new Date(),
         lastActivityAt: new Date(), lastActivityType: "local_update",
         personalPlan: { upsert: { create: { ...meta, nextId }, update: { ...meta, nextId } } },
@@ -164,16 +177,20 @@ export async function POST(request: Request) {
     const form = multipart ? await request.formData() : null;
     const file = form?.get("file");
     if (file && (!(file instanceof File) || file.size > 5 * 1024 * 1024 || !file.name.trim())) return jsonError("Invalid file or over 5 MB");
-    const parsed = command.safeParse(form ? JSON.parse(String(form.get("command"))) : await request.json());
+    const input = form ? JSON.parse(String(form.get("command"))) : await request.json();
+    const timeZone = input?.timeZone ?? "UTC";
+    if (typeof timeZone !== "string") return jsonError("Invalid time zone");
+    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { return jsonError("Invalid time zone"); }
+    const parsed = command.safeParse(input);
     if (!parsed.success) return jsonError("Check the selected tickets and field values");
-    const result = await prisma.$transaction(tx => apply(tx, userId, parsed.data, file instanceof File ? file : undefined),
+    const result = await prisma.$transaction(tx => apply(tx, userId, parsed.data, timeZone, file instanceof File ? file : undefined),
       { isolationLevel: "Serializable", timeout: 20000 });
     trackSuccess({ event: "personal.saved", metricName: "personal_saved", data: { action: parsed.data.action } });
     return Response.json(result);
   } catch (error) {
     if (error instanceof SyntaxError) return jsonError("Invalid request body");
     if (error instanceof Invalid) return jsonError(error.message);
-    if (error && typeof error === "object" && "code" in error && ["P2002", "P2025", "P2034"].includes(String(error.code))) {
+    if (error instanceof Conflict || (error && typeof error === "object" && "code" in error && ["P2002", "P2025", "P2034"].includes(String(error.code)))) {
       return jsonError("Tickets changed. Refresh and try again.", 409);
     }
     trackFailure({ event: "personal.failed", metricName: "personal_failed", error });

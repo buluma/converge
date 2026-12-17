@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { isDoneStatus } from "@/src/lib/issue-utils";
-import { dueText, isMail, matchesView, priorities, sender, statuses, threadKey, title, type Ticket } from "./tickets";
+import { isComplete, dueText, isMail, matchesView, priorities, sender, statuses, title, type Ticket } from "./tickets";
 import type { Changes } from "./actions";
 
 export const columns = ["Tracker", "Status", "Priority", "Due date", "Progress", "Updated"] as const;
@@ -37,7 +36,7 @@ export function TicketTitle({ ticket, open }: Pick<TicketActions, "open"> & { ti
 export function StatusControl({ ticket, edit }: Pick<TicketActions, "edit"> & { ticket: Ticket }) {
   return (
     <select aria-label={"Status L-" + ticket.localIssueNumber} disabled={!!ticket.redmineIssueId}
-      data-done={isDoneStatus(ticket.statusName)} value={ticket.statusName}
+      data-done={isComplete(ticket)} value={ticket.statusName}
       onChange={event => edit(ticket, { statusName: event.target.value })}>
       {[...new Set([...(ticket.options?.length ? ticket.options : statuses), ticket.statusName])].map(name => <option key={name}>{name}</option>)}
     </select>
@@ -47,24 +46,20 @@ export function StatusControl({ ticket, edit }: Pick<TicketActions, "edit"> & { 
 type Props = TicketActions & {
   rows: Ticket[];
   all: Ticket[];
+  replies: Record<string, number>;
   visible: Set<Column>;
   togglePage: () => void;
   timeAgo: (date: string) => string;
   subtask: (id: string) => void;
 };
 
-export function TicketList({ rows, all, visible, togglePage, selected, edit, open, toggle, timeAgo, today, subtask }: Props) {
+export function TicketList({ rows, all, replies: counts, visible, togglePage, selected, edit, open, toggle, timeAgo, today, subtask }: Props) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const editable = rows.filter(ticket => !ticket.redmineIssueId);
   const checked = (ticket: Ticket) => selected.some(row => row.id === ticket.id);
-  const threads = new Map<string, number>();
   const children = new Map<string, Ticket[]>();
   for (const ticket of all) {
     if (ticket.plan.archived) continue;
-    if (isMail(ticket)) {
-      const key = threadKey(ticket.subject);
-      threads.set(key, (threads.get(key) ?? 0) + 1);
-    }
     if (ticket.plan.parentId) {
       const siblings = children.get(ticket.plan.parentId) || [];
       siblings.push(ticket);
@@ -83,10 +78,10 @@ export function TicketList({ rows, all, visible, togglePage, selected, edit, ope
         </tr></thead>
         <tbody>{rows.map(ticket => {
           const { id, plan, localIssueNumber, redmineIssueId } = ticket;
-          const done = isDoneStatus(ticket.statusName);
-          const closed = ticket.options?.find(isDoneStatus) ?? "Closed";
-          const reopened = ticket.options?.find(name => !isDoneStatus(name)) ?? "New";
-          const replies = isMail(ticket) ? threads.get(threadKey(ticket.subject)) || 0 : 0;
+          const done = isComplete(ticket);
+          const closed = ticket.options?.find(name => isComplete(ticket, name)) ?? "Closed";
+          const reopened = ticket.options?.find(name => !isComplete(ticket, name)) ?? "New";
+          const replies = counts[id] ?? 0;
           const subtasks = children.get(id) || [];
           return (
             <tr key={id} tabIndex={0} aria-selected={checked(ticket)} onKeyDown={event => {

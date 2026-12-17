@@ -9,19 +9,22 @@ import { PersonalTicketCreateForm } from "./personal-ticket-create-form";
 import { usePageSize, PAGE_SIZE_OPTIONS } from "@/src/hooks/usePageSize";
 import { useStoredString, useStoredStringSet } from "@/src/hooks/useStoredPreference";
 import { PersonalTicketsHeader } from "../personal-tickets/personal-tickets-header";
-import { day, defaults, filterTickets, isMail, matchesView, quickDraft, threadKey, type Ticket, type Filters, type View } from "../personal-tickets/tickets";
+import { day, defaults, quickDraft, type Ticket, type Filters, type View } from "../personal-tickets/tickets";
 import { suggest, type Save, type Changes } from "../personal-tickets/actions";
 import { BulkActions } from "../personal-tickets/bulk";
 import { FiltersBar } from "../personal-tickets/filters";
 import { Board, Calendar } from "../personal-tickets/planning";
 import { columns, TicketList, type Column } from "../personal-tickets/ticket-list";
+import { metrics, type TicketPage } from "../personal-tickets/pages";
+import { useTicketPage } from "../personal-tickets/use-ticket-page";
+import { readTickets } from "../personal-tickets/read";
 
 const isColumn = (value: string): value is Column => columns.some(key => key === value);
-const metrics: View[] = ["Open", "In Progress", "Today", "Overdue", "Completed"];
-const tabs: View[] = ["All", "Inbox", "Today", "Upcoming", "Overdue", "Completed", "Snoozed", "Archived"];
-type Editor = { ticket?: Ticket; parent?: string; initialSubject?: string };
 
-export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ticket[]; userId: string; initialNow: number }) {
+const tabs: View[] = ["All", "Inbox", "Today", "Upcoming", "Overdue", "Completed", "Snoozed", "Archived"];
+type Editor = { ticket?: Ticket; related?: Ticket[]; parent?: string; initialSubject?: string };
+
+export function PersonalTicketsView({ initial, userId, initialNow }: { initial: TicketPage; userId: string; initialNow: number }) {
   const { t } = useI18n();
   const router = useRouter();
   const toast = useToast();
@@ -32,7 +35,8 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
   const [density, setDensity] = useStoredString(scope + "density", "Compact");
   const [visible, setColumns] = useStoredStringSet(scope + "columns", columns, isColumn);
   const [pageNumber, setPage] = useStoredString(scope + "page", "1");
-  const [selection, select] = useState<string[]>([]);
+  const [selected, select] = useState<Ticket[]>([]);
+  const [opening, setOpening] = useState(false);
   const [editor, setEditor] = useState<Editor>();
   const [quick, setQuick] = useState("");
   const [error, setError] = useState("");
@@ -43,7 +47,7 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
   const [thinking, setThinking] = useState(false);
   const [now, setNow] = useState(initialNow);
   const today = now === initialNow ? new Date(now).toISOString().slice(0, 10) : day(new Date(now));
-  const busy = saving || refreshing;
+  const timeZone = now === initialNow ? "UTC" : Intl.DateTimeFormat().resolvedOptions().timeZone;
   let filters: Filters;
   try { filters = { ...defaults, ...JSON.parse(raw) }; } catch { filters = defaults; }
   const update = (patch: Partial<Filters>) => {
@@ -51,35 +55,27 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
     select([]);
     setPage("1");
   };
-  const filtered = filterTickets(issues, filters, today);
-  const groups = new Map<string, Ticket[]>();
-  if (filters.group) {
-    for (const ticket of filtered) {
-      const key = isMail(ticket) ? "mail:" + threadKey(ticket.subject) : ticket.id;
-      const group = groups.get(key) || [];
-      group.push(ticket);
-      groups.set(key, group);
-    }
-  }
-  const ordered = filters.group ? [...groups.values()].flat() : filtered;
-  const total = ordered.length;
-  const maxPage = Math.max(1, Math.ceil(total / pageSize));
-  const page = Math.min(Math.max(1, Number(pageNumber) || 1), maxPage);
-  const start = (page - 1) * pageSize;
-  const rows = ordered.slice(start, start + pageSize);
-  const selected = ordered.filter(row => !row.redmineIssueId && selection.includes(row.id));
-  const reminders = issues.filter(row => row.plan.reminder && row.plan.reminder <= today && matchesView(row, "Open", today));
+  const { data, loading, failed, retry } = useTicketPage(initial, initialNow, {
+    filters, today, timeZone, page: Math.max(1, Number(pageNumber) || 1), pageSize,
+  });
+  const { rows, total, maxPage, page, start, reminders, count } = data;
+  const busy = saving || refreshing || opening;
+  const selection = selected.map(row => row.id);
   const view = (name: View) => update({ view: filters.view === name ? "All" : name });
-  const open = (ticket: Ticket) => {
+  const open = async (ticket: Ticket) => {
+    if (opening) return;
     if (ticket.redmineIssueId) {
       window.open("/issues/" + ticket.redmineIssueId, "_blank", "noopener,noreferrer");
       return;
     }
     setError("");
-    setEditor({ ticket });
+    setOpening(true);
+    try { setEditor(await readTickets({ ticket: ticket.id, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })); }
+    catch { setError("Could not open ticket"); }
+    finally { setOpening(false); }
   };
-  const create = () => { setError(""); setEditor({}); };
-  const subtask = (parent: string, initialSubject = "") => { setError(""); setEditor({ parent, initialSubject }); };
+  const create = () => { if (!opening) { setError(""); setEditor({}); } };
+  const subtask = (parent: string, initialSubject = "") => { setError(""); setEditor({ parent, initialSubject, related: editor?.ticket ? [editor.ticket] : rows }); };
 
   useEffect(() => {
     const tick = () => setNow(Date.now());
@@ -97,12 +93,12 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
       }
       if (event.target instanceof HTMLElement && event.target.closest("input,select,textarea,[contenteditable]")) return;
       if (event.key === "/") { event.preventDefault(); document.getElementById("pt-search")?.focus(); }
-      if (event.key === "n") { event.preventDefault(); create(); }
+      if (event.key === "n" && !opening) { event.preventDefault(); setError(""); setEditor({}); }
       if (event.key === "Escape") select([]);
     }
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, []);
+  }, [opening]);
 
   const save: Save = async (command, file) => {
     if (busy) return false;
@@ -114,7 +110,9 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
     setError("");
     try {
       const form = new FormData();
-      form.set("command", JSON.stringify(command));
+      const targets = editor?.ticket ? [editor.ticket] : [...rows, ...selected];
+      const versions = "ids" in command ? Object.fromEntries(targets.filter(row => command.ids.includes(row.id)).map(row => [row.id, row.updatedAt])) : undefined;
+      form.set("command", JSON.stringify({ ...command, versions, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
       if (file) form.set("file", file);
       const response = await fetch("/api/issues/local/workspace", { method: "POST", body: form });
       const data = await response.json();
@@ -131,11 +129,11 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
   const edit = (ticket: Ticket, changes: Changes) => void save({ action: "edit", ids: [ticket.id], changes });
 
   async function brief() {
-    const local = filterTickets(issues, { ...defaults, view: "Open", sort: "Due date" }, today).filter(row => !row.redmineIssueId).slice(0, 50);
+    const local = data.briefIds;
     if (!local.length) { setSummary("No active local work."); return; }
-    if (thinking || !confirm("Send titles, priorities, statuses and deadlines for " + local.length + " open local tickets to the configured AI provider?")) return;
+    if (thinking || !confirm("Send ticket numbers, titles, priorities, statuses and deadlines for " + local.length + " open local tickets to the configured AI provider?")) return;
     setThinking(true);
-    try { setSummary((await suggest(local.map(row => row.id), true)).summary); }
+    try { setSummary((await suggest(local, true)).summary); }
     catch (e) { setError(e instanceof Error ? e.message : "Daily brief unavailable"); }
     finally { setThinking(false); }
   }
@@ -154,7 +152,7 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
 
   return (
     <>
-      <PersonalTicketsHeader count={issues.length} create={create} brief={brief} />
+      <PersonalTicketsHeader count={count} create={create} brief={brief} />
       {commands && <CommandPalette onClose={() => setCommands(false)} commands={[
         { label: "New personal ticket", run: create },
         { label: "Daily brief", run: brief },
@@ -170,7 +168,7 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
         {metrics.map(name => <button type="button" key={name} data-metric={name === "Completed" ? "@completed" : name === "In Progress" ? "@progress" : name}
           aria-pressed={filters.view === name} onClick={() => view(name)}>
           <span>{name === "Today" ? "Due today" : name}</span>
-          <strong>{issues.filter(row => matchesView(row, name, today)).length}</strong>
+          <strong>{data.metrics[name]}</strong>
         </button>)}
       </div>
       <form className="pt-line pt-quick" onSubmit={async event => {
@@ -191,8 +189,8 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
             <option>Compact</option><option>Comfortable</option>
           </select>}
         </div>
-        <FiltersBar issues={issues} userId={userId} filters={filters} update={update} visible={visible} setColumns={setColumns} />
-        {layout === "List" && total > 0 && (
+        <FiltersBar choices={data.choices} userId={userId} filters={filters} update={update} visible={visible} setColumns={setColumns} />
+        {total > 0 && (
           <div className="pt-line pt-pages">
             <span>{t("pagination.showing", { start: start + 1, end: Math.min(start + pageSize, total), total })}</span>
             <button type="button" disabled={page === 1} onClick={() => setPage(String(page - 1))} aria-label="Previous page">‹</button>
@@ -204,24 +202,28 @@ export function PersonalTicketsView({ issues, userId, initialNow }: { issues: Ti
             </select>
           </div>
         )}
-        {selected.length > 0 && <BulkActions selected={selected} save={save} clear={() => select([])} />}
+        {selected.length > 0 && <fieldset className="pt-batch" disabled={busy || loading || failed}><BulkActions selected={selected} save={save} clear={() => select([])} /></fieldset>}
+        {failed && <p role="alert">Unable to refresh tickets. <button onClick={retry}>Retry</button></p>}
+        {opening && <p role="status">Opening ticket…</p>}
         {error && !editor && <p role="alert">{error}</p>}
       </section>
-      <section className="pt-results" aria-busy={busy} data-density={density}>
+      <fieldset disabled={busy || loading || failed} className="pt-results" aria-busy={busy || loading} data-density={density}>
         {!total ? <div className="pt-empty">
-          <h2>{issues.length ? "No matching tickets" : t("personalTickets.noTickets")}</h2>
-          <button type="button" onClick={issues.length ? () => update(defaults) : create}>{issues.length ? "Reset filters" : "Create a ticket"}</button>
-        </div> : layout === "Kanban" ? <Board tickets={ordered} today={today} open={open} edit={edit} />
-          : layout === "Calendar" ? <Calendar tickets={ordered} today={today} open={open} edit={edit} />
-          : <TicketList key={page} rows={rows} all={issues} visible={visible} selected={selected} today={today} open={open}
+          <h2>{count ? "No matching tickets" : t("personalTickets.noTickets")}</h2>
+          <button type="button" onClick={count ? () => update(defaults) : create}>{count ? "Reset filters" : "Create a ticket"}</button>
+        </div> : layout === "Kanban" ? <Board tickets={rows} today={today} open={open} edit={edit} />
+          : layout === "Calendar" ? <Calendar tickets={rows} today={today} open={open} edit={edit} />
+          : <TicketList key={page} rows={rows} all={data.children} replies={data.replies} visible={visible} selected={selected} today={today} open={open}
             timeAgo={formatTimeAgo} edit={edit} subtask={subtask}
-            toggle={ticket => select(selection.includes(ticket.id) ? selection.filter(id => id !== ticket.id) : [...selection, ticket.id])}
+            toggle={ticket => select(selection.includes(ticket.id) ? selected.filter(row => row.id !== ticket.id) : [...selected, ticket])}
             togglePage={() => {
               const ids = rows.filter(row => !row.redmineIssueId).map(row => row.id);
-              select(ids.every(id => selection.includes(id)) ? selection.filter(id => !ids.includes(id)) : [...new Set([...selection, ...ids])]);
+              select(ids.every(id => selection.includes(id)) ? selected.filter(row => !ids.includes(row.id)) : [...selected, ...rows.filter(row => !row.redmineIssueId && !selection.includes(row.id))]);
             }} />}
-      </section>
-      {editor && <PersonalTicketCreateForm key={editor.ticket?.id || editor.parent || "create"} issues={issues} {...editor}
+      </fieldset>
+      {editor && <PersonalTicketCreateForm key={editor.ticket ? "edit:" + editor.ticket.id : "create:" + (editor.parent ?? "")} issues={editor.related ?? []} {...editor}
+        onLogged={updatedAt => setEditor(current => current?.ticket && current.ticket.id === editor.ticket?.id
+          ? { ...current, ticket: { ...current.ticket, updatedAt } } : current)}
         busy={busy} error={error} save={save} close={() => { setEditor(undefined); setError(""); }} open={open} subtask={subtask} />}
     </>
   );

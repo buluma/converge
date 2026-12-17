@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useStoredString } from "@/src/hooks/useStoredPreference";
-import { defaults, priorities, statuses, trackers, type Filters, type Ticket } from "./tickets";
+import { defaults, priorities, statuses, trackers, type Filters } from "./tickets";
+import type { TicketPage } from "./pages";
 import { columns, type Column } from "./ticket-list";
 
 type Props = {
-  issues: Ticket[];
+  choices: TicketPage["choices"];
   userId: string;
   filters: Filters;
   update: (patch: Partial<Filters>) => void;
@@ -12,24 +13,23 @@ type Props = {
   setColumns: (columns: Set<Column>) => void;
 };
 
-export function FiltersBar({ issues, userId, filters, update, visible, setColumns }: Props) {
+export function FiltersBar({ choices, userId, filters, update, visible, setColumns }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [stored, setStored] = useStoredString("personal.views." + userId, "[]");
   let saved: { name: string; filters: Filters; columns: Column[] }[];
   try { saved = JSON.parse(stored); } catch { saved = []; }
-  const tags = issues.flatMap(row => row.plan.tags?.split(",").map(tag => tag.trim()) ?? []);
   const fields = [
-    ["status", "Status", [...statuses, ...issues.map(row => row.statusName)]],
-    ["priority", "Priority", [...priorities, ...issues.map(row => row.priority)]],
-    ["tracker", "Tracker", [...trackers, ...issues.map(row => row.tracker)]],
+    ["status", "Status", [...statuses, ...choices.statuses]],
+    ["priority", "Priority", [...priorities, ...choices.priorities]],
+    ["tracker", "Tracker", [...trackers, ...choices.trackers]],
     ["source", "Source", ["Manual", "Email", "Redmine"]],
-    ["tag", "Tag", tags],
+    ["tag", "Tag", choices.tags],
     ["sort", "Sort", ["Created", "Activity", "Priority", "Due date"]],
   ] as const;
   const active = (["search", "status", "priority", "tracker", "source", "tag", "due"] as const).filter(key => filters[key]);
   return <>
     <div className="pt-line pt-filters" data-expanded={expanded}>
-      <input id="pt-search" aria-label="Search tickets" placeholder="Search ID, subject or description  /" value={filters.search} onChange={event => update({ search: event.target.value })} />
+      <input id="pt-search" maxLength={500} aria-label="Search tickets" placeholder="Search ID, subject or description  /" value={filters.search} onChange={event => update({ search: event.target.value })} />
       <button className="pt-filter-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Filters</button>
       {fields.map(([key, label, choices]) =>
         <select aria-label={label} title={label} key={key} value={filters[key]} onChange={event => update({ [key]: event.target.value })}>

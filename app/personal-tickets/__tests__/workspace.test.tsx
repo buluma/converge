@@ -2,9 +2,18 @@ import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "@/src/components/I18nProvider";
 import { PersonalTicketsView } from "@/app/heimdall/personal-tickets-view";
-import type { Ticket } from "../tickets";
+import { ticketPage, type PageRequest } from "../pages";
+import { defaults, type Ticket } from "../tickets";
 
 const refresh = vi.fn();
+let mountedRows: Ticket[];
+vi.mock("../read", () => ({
+  readTickets: async (input: PageRequest | { ticket: string } | { parents: string }) => {
+    if ("parents" in input) return rows.slice(0, 20);
+    if ("ticket" in input) return { ticket: rows.find(row => row.id === input.ticket), related: [] };
+    return ticketPage(mountedRows, input);
+  },
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 vi.mock("@/src/components/ToastProvider", () => ({ useToast: () => ({ success: vi.fn() }) }));
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
@@ -19,16 +28,18 @@ const rows: Ticket[] = Array.from({ length: 105 }, (_, i) => ({
 }));
 
 function mount(userId: string) {
+  mountedRows = ["search", "bulk"].includes(userId) ? rows : rows.slice(0, 3);
+  const initial = ticketPage(mountedRows, { filters: defaults, today: "2026-12-17", timeZone: "UTC", page: 1, pageSize: 20 });
   return render(<I18nProvider><main className="dashboard queue-dashboard personal">
-    <PersonalTicketsView issues={rows} userId={userId} initialNow={Date.now()} />
+    <PersonalTicketsView initial={initial} userId={userId} initialNow={Date.now()} />
   </main></I18nProvider>);
 }
 
-it("searches beyond the first hundred records and shares filters across layouts", () => {
+it("searches beyond the first hundred records and shares filters across layouts", async () => {
   mount("search");
   expect(screen.getByLabelText("Select L-210")).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Search tickets"), { target: { value: "follow up 104" } });
-  expect(screen.getByText("Weekly support 104")).toBeInTheDocument();
+  expect(await screen.findByText("Weekly support 104")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Layout"), { target: { value: "Kanban" } });
   expect(screen.getByText("Weekly support 104")).toBeInTheDocument();
   expect(screen.queryByText("Weekly support 0")).toBeNull();
@@ -74,6 +85,7 @@ it("only sends changed fields when editing an imported ticket", async () => {
   fireEvent.click(screen.getByText("Save changes"));
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   const form = fetcher.mock.calls[1][1].body as FormData;
+  expect(JSON.parse(String(form.get("command"))).versions).toEqual({ "ticket-1": rows[1].updatedAt });
   expect(JSON.parse(String(form.get("command"))).changes).toEqual({ plan: { tags: "urgent" } });
 });
 
@@ -88,4 +100,54 @@ it("can expand filters and return to a saved search", () => {
   fireEvent.click(screen.getByText("Reset"));
   fireEvent.click(screen.getByRole("button", { name: "Support" }));
   expect(screen.getByLabelText("Search tickets")).toHaveValue("support 104");
+});
+
+it("starts a clean child draft and confirms before abandoning edits", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ issue: { journals: [], timeEntries: [] } })));
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  mount("child");
+  fireEvent.click(screen.getByText("Weekly support 2"));
+  await screen.findByText("No changes yet.");
+  fireEvent.click(screen.getByText("+ Subtask"));
+  expect(screen.getByLabelText("Subject", { selector: "input" })).toHaveValue("");
+  expect(screen.getByLabelText("Parent ticket")).toHaveValue("ticket-2");
+  expect(screen.getByLabelText("Description · Markdown")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Subject", { selector: "input" }), { target: { value: "Keep me" } });
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(screen.getByDisplayValue("Keep me")).toBeInTheDocument();
+});
+
+it("prevents a second inline edit during a save", () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  mount("busy");
+  fireEvent.change(screen.getByLabelText("Priority L-209"), { target: { value: "Low" } });
+  expect(screen.getByLabelText("Status L-208")).toBeDisabled();
+  expect(screen.getByLabelText("Complete L-208")).toBeDisabled();
+});
+
+it("opens the AI subtask title and keeps the parent description out of the draft", async () => {
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(
+    url.endsWith("assistant") ? { summary: "Next step", subtasks: ["Inspect logs"] } : { issue: { journals: [], timeEntries: [] } }
+  )));
+  mount("ai-child");
+  fireEvent.click(screen.getByText("Weekly support 2"));
+  await screen.findByText("No changes yet.");
+  fireEvent.click(screen.getByText("Ask AI"));
+  fireEvent.click(await screen.findByText("Draft subtask · Inspect logs"));
+  expect(screen.getByLabelText("Subject", { selector: "input" })).toHaveValue("Inspect logs");
+  expect(screen.getByLabelText("Description · Markdown")).toHaveValue("");
+  expect(screen.getByLabelText("Parent ticket")).toHaveValue("ticket-2");
+});
+
+it("closes unchanged drafts without writing activity", async () => {
+  const fetcher = vi.fn(async () => Response.json({ issue: { journals: [], timeEntries: [] } }));
+  vi.stubGlobal("fetch", fetcher);
+  mount("noop");
+  fireEvent.click(screen.getByText("Weekly support 2"));
+  await screen.findByText("No changes yet.");
+  fireEvent.click(screen.getByText("Save changes"));
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

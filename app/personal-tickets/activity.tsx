@@ -6,7 +6,7 @@ type Activity = {
   timeEntries: { id: string; hours: number; spentOn: string; comments?: string }[];
 };
 
-export function ActivityPanel({ id }: { id: string }) {
+export function ActivityPanel({ id, version, onLogged }: { id: string; version: string; onLogged: (version: string) => void }) {
   const router = useRouter();
   const [data, setData] = useState<Activity>();
   const [revision, refresh] = useState(0);
@@ -36,9 +36,11 @@ export function ActivityPanel({ id }: { id: string }) {
         try {
           const response = await fetch("/api/issues/local/" + encodeURIComponent(id) + "/time", {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ hours: Number(values.get("hours")), comments: values.get("comments") }),
+            body: JSON.stringify({ version, hours: Number(values.get("hours")), comments: values.get("comments") }),
           });
+          if (response.status === 409) { setError("Ticket changed. Reopen before logging time."); return; }
           if (!response.ok) throw new Error();
+          onLogged((await response.json()).updatedAt);
           form.reset();
           refresh(n => n + 1);
           router.refresh();

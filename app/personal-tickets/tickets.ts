@@ -36,8 +36,27 @@ export type Ticket = {
   updatedAt: string;
   plan: Plan;
   options?: string[];
+  closedStatuses?: string[];
   personalFiles: { id: string; filename: string }[];
 };
+
+export function isComplete(ticket: Pick<Ticket, "statusName" | "closedStatuses">, name = ticket.statusName) {
+  return ticket.closedStatuses?.includes(name) ?? isDoneStatus(name);
+}
+
+export function catalogClosure(options: { name: string; isClosed?: boolean }[]) {
+  return options.some(item => item.isClosed !== undefined)
+    ? options.filter(item => item.isClosed ?? isDoneStatus(item.name)).map(item => item.name)
+    : undefined;
+}
+
+// Older forms stored browser-local midnight. Workspace dates use UTC midnight as a date-only value.
+export function calendarDay(date: Date | null, timeZone: string) {
+  if (!date) return null;
+  const iso = date.toISOString();
+  if (iso.endsWith("T00:00:00.000Z")) return iso.slice(0, 10);
+  return new Intl.DateTimeFormat("sv-SE", { timeZone }).format(date);
+}
 
 export function day(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -84,7 +103,7 @@ export function matchesView(ticket: Ticket, view: View, today: string) {
   const sleeping = !!plan.snooze && plan.snooze > today;
   if (sleeping || view === "Snoozed") return sleeping && view === "Snoozed";
   if (view === "All") return true;
-  const done = isDoneStatus(statusName);
+  const done = isComplete(ticket);
   if (done || view === "Completed") return done && view === "Completed";
   switch (view) {
     case "Open": return true;
@@ -99,7 +118,7 @@ export function matchesView(ticket: Ticket, view: View, today: string) {
 export function dueText(ticket: Ticket, today: string) {
   const due = ticket.dueDate;
   if (!due) return "—";
-  if (isDoneStatus(ticket.statusName)) return due;
+  if (isComplete(ticket)) return due;
   if (due === today) return "Today";
   if (due === nextDate(today, "daily")) return "Tomorrow";
   if (due < today) return (Date.parse(today) - Date.parse(due)) / 86400000 + "d overdue";
@@ -112,17 +131,17 @@ export const defaults = {
 };
 export type Filters = typeof defaults;
 
-export function filterTickets(tickets: Ticket[], filters: Filters, today: string) {
+export function filterTickets(tickets: Ticket[], filters: Filters, today: string, descriptionMatches?: Set<string>) {
   const { search, status, priority, tracker, due, source, sort, tag, view } = filters;
   return tickets.filter(ticket => {
     if (!matchesView(ticket, view, today)) return false;
     if (status && ticket.statusName !== status) return false;
     if (priority && (ticket.priority || "Normal") !== priority) return false;
-    if (tracker && ticket.tracker !== tracker) return false;
+    if (tracker && (ticket.tracker || "Ticket") !== tracker) return false;
     if (due && due !== ticket.dueDate) return false;
     if (source && source !== (ticket.redmineIssueId ? "Redmine" : isMail(ticket) ? "Email" : "Manual")) return false;
     if (tag && !ticket.plan.tags?.split(",").map(value => value.trim()).includes(tag)) return false;
-    return !search || ["L-" + ticket.localIssueNumber, ticket.subject, ticket.description, ticket.plan.tags, sender(ticket)]
+    return !search || descriptionMatches?.has(ticket.id) || ["L-" + ticket.localIssueNumber, ticket.subject, ticket.description, ticket.plan.tags, sender(ticket)]
       .some(value => value?.toLowerCase().includes(search.toLowerCase().trim()));
   }).sort((a, b) => {
     if (!!a.plan.pinned !== !!b.plan.pinned) return a.plan.pinned ? -1 : 1;

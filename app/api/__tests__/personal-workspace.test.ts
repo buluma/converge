@@ -10,7 +10,7 @@ import { PrismaClient } from "@/src/generated/prisma/client";
 const dir = mkdtempSync(join(tmpdir(), "personal-tickets-"));
 const url = "file:" + join(dir, "personal.db");
 const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url }) });
-vi.mock("@/src/lib/auth", () => ({ getAuthenticatedUserId: async () => "owner" }));
+vi.mock("@/src/lib/auth", () => ({ getAuthenticatedUserId: async () => "owner", requireCurrentUser: async () => ({ id: "owner" }) }));
 vi.mock("@/src/lib/telemetry", () => ({ trackFailure: vi.fn(), trackSuccess: vi.fn() }));
 vi.mock("@/src/lib/db", () => ({ get prisma() { return db; } }));
 const chat = vi.fn();
@@ -33,6 +33,10 @@ afterAll(async () => {
 
 async function send(command: object, file?: File) {
   const form = new FormData();
+  if ("ids" in command && Array.isArray(command.ids) && !("versions" in command)) {
+    const rows = await db.issue.findMany({ where: { id: { in: command.ids } } });
+    command = { ...command, versions: Object.fromEntries(rows.map(row => [row.id, row.updatedAt.toISOString()])) };
+  }
   form.set("command", JSON.stringify(command));
   if (file) form.set("file", file);
   return POST(new Request("http://localhost/", { method: "POST", body: form }));
@@ -101,6 +105,7 @@ it("excludes descriptions from daily briefs and rejects invalid assistant propos
   expect(chat.mock.calls[0][0][1].content).not.toContain("Private notes");
   chat.mockResolvedValueOnce({ content: JSON.stringify({ summary: "Review", priority: "Not valid" }) });
   expect((await assistant([id], false)).status).toBe(502);
+  expect(JSON.parse(chat.mock.calls[1][0][1].content).tickets).toEqual([{ subject: "Review requests", description: "Private notes" }]);
   expect((await db.issue.findUniqueOrThrow({ where: { id } })).priority).toBe("Normal");
 });
 
@@ -112,4 +117,66 @@ it("uses the account's status catalog for newly created tickets", async () => {
   const row = await db.issue.findUniqueOrThrow({ where: { id } });
   expect(row.statusId).toBe(19);
   expect(row.allowedStatusesJson).toEqual([{ id: 19, name: "New", isClosed: false }]);
+});
+
+it("rejects stale changes and leaves empty edits out of activity", async () => {
+  const id = await create("Versioned");
+  const original = await db.issue.findUniqueOrThrow({ where: { id } });
+  const versions = { [id]: original.updatedAt.toISOString() };
+  const edit = (changes: object) => send({ action: "edit", ids: [id], versions, changes });
+  expect((await edit({ plan: {} })).ok).toBe(true);
+  expect((await edit({ subject: "Versioned", plan: { pinned: false } })).ok).toBe(true);
+  expect(await db.issueJournal.count({ where: { issueId: id } })).toBe(0);
+  expect((await edit({ subject: "First change" })).status).toBe(200);
+  expect((await edit({ subject: "Stale" })).status).toBe(409);
+  expect((await db.issue.findUniqueOrThrow({ where: { id } })).subject).toBe("First change");
+});
+
+it("uses custom closure flags for completion and legacy local dates for repeats", async () => {
+  const id = await create("Configured schedule");
+  await db.issue.update({ where: { id }, data: {
+    dueDate: new Date("2026-12-16T21:00:00Z"),
+    allowedStatusesJson: [{ id: 19, name: "New", isClosed: false }, { id: 20, name: "Finished", isClosed: true }],
+  } });
+  const response = await send({ action: "edit", ids: [id], timeZone: "Africa/Nairobi",
+    changes: { statusName: "Closed", doneRatio: 100, plan: { repeat: "daily" } } });
+  expect(response.status).toBe(200);
+  const next = await db.issue.findFirstOrThrow({ where: { subject: "Configured schedule", id: { not: id } } });
+  expect(next.dueDate?.toISOString()).toBe("2026-12-18T00:00:00.000Z");
+});
+
+it("pages results on the server, searches beyond 100 and loads full details only on demand", async () => {
+  const { POST: list } = await import("../issues/local/list/route");
+  const { defaults } = await import("@/app/personal-tickets/tickets");
+  const request = (body: object) => list(new Request("http://localhost/", { method: "POST", body: JSON.stringify(body) }));
+  await db.issue.createMany({ data: Array.from({ length: 105 }, (_, i) => ({
+    userId: "owner", source: "local", subject: "Page fixture " + i, description: "Details " + i,
+    updatedOnRemote: new Date(), statusName: "New", statusId: 1, createdAt: new Date(2025, 1, i + 1),
+  })) });
+  const page = { filters: { ...defaults, search: "page fixture" }, page: 6, pageSize: 20, today: "2026-12-17", timeZone: "Africa/Nairobi" };
+  const data = await (await request(page)).json();
+  expect(data.total).toBe(105);
+  expect(data.rows).toHaveLength(5);
+  expect(data.rows[4].subject).toBe("Page fixture 0");
+  expect(data.rows[4].description).toBeNull();
+  const found = await (await request({ ...page, filters: { ...defaults, search: "details 0" } })).json();
+  expect(found.total).toBe(1);
+  const detail = await (await request({ ticket: found.rows[0].id, timeZone: page.timeZone })).json();
+  expect(detail.ticket.description).toBe("Details 0");
+  const foreign = await db.issue.findFirstOrThrow({ where: { userId: "other" } });
+  expect((await request({ ticket: foreign.id, timeZone: page.timeZone })).status).toBe(404);
+});
+
+it("advances the editor version when logging time and rejects stale time mutations atomically", async () => {
+  const { POST: logTime } = await import("../issues/local/[id]/time/route");
+  const id = await create("Time tracking");
+  const row = await db.issue.findUniqueOrThrow({ where: { id } });
+  const log = () => logTime(new Request("http://localhost/", {
+    method: "POST", body: JSON.stringify({ hours: 1, version: row.updatedAt.toISOString() }),
+  }), { params: Promise.resolve({ id }) });
+  const result = await (await log()).json();
+  expect(result.updatedAt).toBeDefined();
+  expect((await log()).status).toBe(409);
+  expect(await db.timeEntry.count({ where: { issueId: id } })).toBe(1);
+  expect((await send({ action: "edit", ids: [id], versions: { [id]: result.updatedAt }, changes: { subject: "Saved" } })).status).toBe(200);
 });

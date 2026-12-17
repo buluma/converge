@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   if (isRateLimited({ key: "personal-ai:" + userId, max: 10, windowMs: 60000 }).limited) return jsonError("Try again shortly", 429);
   const rows = await prisma.issue.findMany({
     where: { id: { in: ids }, userId, source: "local", redmineIssueId: null },
-    select: { localIssueNumber: true, subject: true, statusName: true, priority: true, dueDate: true, description: !daily },
+    select: { localIssueNumber: daily, subject: true, statusName: daily, priority: daily, dueDate: daily, description: !daily },
   });
   if (rows.length !== ids.length || (!daily && ids.length !== 1)) return jsonError("Tickets unavailable", 404);
   try {
