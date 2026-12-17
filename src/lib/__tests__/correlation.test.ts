@@ -16,6 +16,7 @@ const {
   mockGithubLinkFindFirst,
   mockGithubLinkCreate,
   mockTransaction,
+  mockRecurringInstanceFindMany,
 } = vi.hoisted(() => ({
   mockIssueFindMany: vi.fn(),
   mockIssueFindFirst: vi.fn(),
@@ -32,6 +33,8 @@ const {
   mockGithubLinkFindFirst: vi.fn(),
   mockGithubLinkCreate: vi.fn(),
   mockTransaction: vi.fn(),
+  // No logged ticket is a recurring-ticket instance unless a test says so.
+  mockRecurringInstanceFindMany: vi.fn(async (): Promise<unknown[]> => []),
 }));
 
 const prismaMock = vi.hoisted(() => ({
@@ -52,6 +55,7 @@ const prismaMock = vi.hoisted(() => ({
   },
   user: { findUnique: mockUserFindUnique },
   issueGithubLink: { findFirst: mockGithubLinkFindFirst, create: mockGithubLinkCreate },
+  recurringTicketInstance: { findMany: mockRecurringInstanceFindMany },
   // applyTimeEntries batches the TimeEntry insert + spentHours increment in a
   // $transaction([...]); default behaviour just resolves the built ops so the
   // underlying create/update mocks still record their calls. The hours-
@@ -1193,6 +1197,82 @@ describe("project-day ownership across tickets", () => {
     const byTicket = Object.fromEntries(result.matched.map((m) => [m.ticketId, m]));
     expect(byTicket.s1.perDay).toEqual([{ date: "2026-09-12", seconds: 5 * 3600 }]);
     expect(byTicket.x1.perDay).toEqual([{ date: "2026-09-12", seconds: 3 * 3600 + 6 }]);
+  });
+
+  describe("when WakaTime renames a logged day's projects", () => {
+    // Last week's ticket is an instance of a recurring series tracking
+    // Acme-Prod-Optimization. Its link was deleted when the series rolled on.
+    function lastWeekIsASeriesInstance() {
+      mockRecurringInstanceFindMany.mockResolvedValue([
+        { issueId: lastWeek.id, series: { wakatimeProjectName: "Acme-Prod-Optimization" } },
+      ]);
+    }
+
+    afterEach(() => {
+      mockRecurringInstanceFindMany.mockResolvedValue([]);
+    });
+
+    it("keeps the day on the series instance it was logged on, under the series' project name", async () => {
+      // Logged under one compound name; WakaTime now reports the day's
+      // projects separately, so no stored name matches "Acme-Prod-Optimization".
+      thisWeekHoldsTheLink();
+      lastWeekIsASeriesInstance();
+      mockWakaFindMany.mockResolvedValue([
+        wakaRow("2026-09-12", [{ name: "Acme-Prod-Optimization", total_seconds: 300 }]),
+        wakaRow("2026-09-14", [{ name: "Acme-Prod-Optimization", total_seconds: 3600 }]),
+      ]);
+      mockTimeEntryFindMany.mockResolvedValue([
+        loggedOn(lastWeek, { hours: 0.08, project: '["Beta, face-indexer, Acme-Prod-Optimization, Gamma"]' }),
+      ]);
+
+      const result = await correlateWakaTime(USER_ID, { start: "2026-09-12", end: "2026-09-14" });
+
+      const byTicket = Object.fromEntries(result.matched.map((m) => [m.ticketId, m]));
+      expect(byTicket.w1.perDay).toEqual([{ date: "2026-09-12", seconds: 300 }]);
+      expect(byTicket.w1.alreadyLoggedDates).toEqual(["2026-09-12"]);
+      // A day nobody has logged yet still goes to the ticket holding the link.
+      expect(byTicket.w2.perDay).toEqual([{ date: "2026-09-14", seconds: 3600 }]);
+    });
+
+    it("does not create an entry on this week's instance for the renamed day", async () => {
+      thisWeekHoldsTheLink();
+      lastWeekIsASeriesInstance();
+      mockWakaFindMany.mockResolvedValue([
+        wakaRow("2026-09-12", [{ name: "Acme-Prod-Optimization", total_seconds: 300 }]),
+      ]);
+      mockTimeEntryFindMany.mockResolvedValue([
+        loggedOn(lastWeek, { hours: 0.08, project: '["Beta, face-indexer, Acme-Prod-Optimization, Gamma"]' }),
+      ]);
+
+      const result = await applyTimeEntries(USER_ID, { start: "2026-09-12", end: "2026-09-12" });
+
+      expect(result.created).toBe(0);
+      expect(mockTimeEntryCreate).not.toHaveBeenCalled();
+    });
+
+    it("leaves other projects that day with their own tickets", async () => {
+      mockIssueFindMany.mockResolvedValue([
+        localIssue("w2", 99, "Week 38 Acme Support", ["Acme-Prod-Optimization"]),
+        localIssue("o1", 7, "face-indexer", ["buluma/face-indexer"]),
+      ]);
+      lastWeekIsASeriesInstance();
+      mockWakaFindMany.mockResolvedValue([
+        wakaRow("2026-09-12", [
+          { name: "Acme-Prod-Optimization", total_seconds: 300 },
+          { name: "face-indexer", total_seconds: 1800 },
+        ]),
+      ]);
+      mockTimeEntryFindMany.mockResolvedValue([
+        loggedOn(lastWeek, { hours: 0.08, project: '["Beta, face-indexer, Acme-Prod-Optimization, Gamma"]' }),
+      ]);
+
+      const result = await correlateWakaTime(USER_ID, { start: "2026-09-12", end: "2026-09-12" });
+
+      const byTicket = Object.fromEntries(result.matched.map((m) => [m.ticketId, m]));
+      expect(byTicket.w1.perDay).toEqual([{ date: "2026-09-12", seconds: 300 }]);
+      expect(byTicket.o1.perDay).toEqual([{ date: "2026-09-12", seconds: 1800 }]);
+      expect(byTicket.w2).toBeUndefined();
+    });
   });
 
   it("ignores legacy entries with no wakaTimeProject for ownership", async () => {
