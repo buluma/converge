@@ -373,30 +373,62 @@ export async function pushPendingWakaTimeEntriesToRedmine(
   return { pushed, hours };
 }
 
-export async function closeInstance(instance: RecurringTicketInstance, client: RedmineClient): Promise<void> {
-  if (!instance.issueId) {
-    throw new Error(`Recurring ticket instance ${instance.id} has no linked local issue`);
-  }
-
-  const startDate = instance.scheduledCreateDate.toISOString().slice(0, 10);
-  const endDate = instance.scheduledCloseDate.toISOString().slice(0, 10);
-  const { updateFailures } = await applyTimeEntries(instance.userId, { start: startDate, end: endDate, client });
-  if (updateFailures.length > 0) {
-    // The close proceeds regardless (a closed Redmine ticket typically
-    // rejects the time-entry edit anyway, and this instance won't be
-    // revisited once closed) — but a growth correction failing here is
-    // otherwise invisible: recorded nowhere, no retry path. Surface it.
+/**
+ * Count a close tick that failed before the Close/Resolve call was reached.
+ * Without this, a failure in the time-entry steps (e.g. a Redmine 429) left
+ * the instance "open" with closeAttempts untouched, so MAX_CLOSE_ATTEMPTS
+ * never took effect and nothing recorded why the close keeps failing.
+ * Recording is best-effort: the original error is what the caller rethrows.
+ */
+async function recordFailedCloseAttempt(instance: RecurringTicketInstance, error: unknown): Promise<void> {
+  try {
+    await prisma.recurringTicketInstance.update({
+      where: { id: instance.id },
+      data: { status: "close_failed", lastError: redmineErrorDetail(error), closeAttempts: { increment: 1 } },
+    });
+  } catch (recordError) {
     logEvent(
-      "recurring_tickets.close_correction_failed",
-      { instanceId: instance.id, issueId: instance.issueId, updateFailures },
-      "warn",
+      "recurring_tickets.close_attempt_record_failed",
+      { instanceId: instance.id, error: redmineErrorDetail(recordError) },
+      "error",
     );
   }
+}
 
-  const { pushed } = await pushPendingWakaTimeEntriesToRedmine(instance.issueId, client);
-  // Cumulative total actually in Redmine for this issue, not just this call's
-  // push — so a close spread across retries still records the real figure.
-  const appliedHours = await sumPushedHours(instance.issueId);
+export async function closeInstance(instance: RecurringTicketInstance, client: RedmineClient): Promise<void> {
+  let issueId: string;
+  let updateFailures: Awaited<ReturnType<typeof applyTimeEntries>>["updateFailures"];
+  let pushed: number;
+  let appliedHours: number;
+  try {
+    if (!instance.issueId) {
+      throw new Error(`Recurring ticket instance ${instance.id} has no linked local issue`);
+    }
+    issueId = instance.issueId;
+
+    const startDate = instance.scheduledCreateDate.toISOString().slice(0, 10);
+    const endDate = instance.scheduledCloseDate.toISOString().slice(0, 10);
+    ({ updateFailures } = await applyTimeEntries(instance.userId, { start: startDate, end: endDate, client }));
+    if (updateFailures.length > 0) {
+      // The close proceeds regardless (a closed Redmine ticket typically
+      // rejects the time-entry edit anyway, and this instance won't be
+      // revisited once closed) — but a growth correction failing here is
+      // otherwise invisible: recorded nowhere, no retry path. Surface it.
+      logEvent(
+        "recurring_tickets.close_correction_failed",
+        { instanceId: instance.id, issueId, updateFailures },
+        "warn",
+      );
+    }
+
+    ({ pushed } = await pushPendingWakaTimeEntriesToRedmine(issueId, client));
+    // Cumulative total actually in Redmine for this issue, not just this call's
+    // push — so a close spread across retries still records the real figure.
+    appliedHours = await sumPushedHours(issueId);
+  } catch (error) {
+    await recordFailedCloseAttempt(instance, error);
+    throw error;
+  }
   const correctionWarning =
     updateFailures.length > 0
       ? ` ${updateFailures.length} hours correction${updateFailures.length === 1 ? "" : "s"} failed to apply and may be missing from this total.`
@@ -410,7 +442,7 @@ export async function closeInstance(instance: RecurringTicketInstance, client: R
       data: { status: "closed", closedAt: new Date(), finalHoursApplied: appliedHours, closeAttempts: { increment: 1 } },
     });
     await prisma.issue.update({
-      where: { id: instance.issueId },
+      where: { id: issueId },
       data: {
         statusId: REDMINE_STATUS_CLOSED,
         statusName: "Closed",
@@ -444,7 +476,7 @@ export async function closeInstance(instance: RecurringTicketInstance, client: R
         },
       });
       await prisma.issue.update({
-        where: { id: instance.issueId },
+        where: { id: issueId },
         data: {
           statusId: REDMINE_STATUS_RESOLVED,
           statusName: "Resolved",
