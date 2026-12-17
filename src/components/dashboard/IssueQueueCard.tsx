@@ -162,7 +162,7 @@ export function IssueQueueCard({
             type="button"
             className="secondary-button"
             onClick={onToggleIssueQueueOpen}
-            aria-label={issueQueueOpen ? "Collapse" : "Expand"} aria-expanded={issueQueueOpen}
+            aria-label={issueQueueOpen ? t("queue.collapse", "Collapse") : t("queue.expand", "Expand")} aria-expanded={issueQueueOpen}
             aria-controls="issue-queue-content"
           >
             <span aria-hidden="true">{issueQueueOpen ? "⌃" : "⌄"}</span>
@@ -255,12 +255,12 @@ export function IssueQueueCard({
 
           <div className="queue-tools">
             <button type="button" aria-pressed={!statusFilter} onClick={() => { onStatusFilterChange(""); onResetPage(); }}>All ({summary.totalVisible})</button>
-            <button type="button" aria-pressed={assignedToMe} onClick={() => { onAssignedToMeChange(!assignedToMe); onResetPage(); }}>My work</button>
-            <button type="button" aria-pressed={statusFilter === "@attention"} onClick={() => { onStatusFilterChange(statusFilter === "@attention" ? "" : "@attention"); onResetPage(); }}>Needs attention</button>
-            <button type="button" aria-pressed={showFavoritesOnly} onClick={() => { onShowFavoritesOnlyChange(!showFavoritesOnly); onResetPage(); }}>Favorites</button>
-            <select aria-label="Row density" value={density} onChange={event => setDensity(event.target.value)}>
-              <option value="compact">Compact</option>
-              <option value="comfortable">Comfortable</option>
+            <button type="button" aria-pressed={assignedToMe} onClick={() => { onAssignedToMeChange(!assignedToMe); onResetPage(); }}>{t("queue.myWork", "My work")}</button>
+            <button type="button" aria-pressed={statusFilter === "@attention"} onClick={() => { onStatusFilterChange(statusFilter === "@attention" ? "" : "@attention"); onResetPage(); }}>{t("queue.needsAttention", "Needs attention")}</button>
+            <button type="button" aria-pressed={showFavoritesOnly} onClick={() => { onShowFavoritesOnlyChange(!showFavoritesOnly); onResetPage(); }}>{t("queue.favorites", "Favorites")}</button>
+            <select aria-label={t("queue.rowDensity", "Row density")} value={density} onChange={event => setDensity(event.target.value)}>
+              <option value="compact">{t("queue.densityCompact", "Compact")}</option>
+              <option value="comfortable">{t("queue.densityComfortable", "Comfortable")}</option>
             </select>
             <ColumnPicker visibleColumns={visibleColumns} onChange={onVisibleColumnsChange} />
             <ExportButton issues={visibleIssues} format="csv" />
@@ -284,7 +284,7 @@ export function IssueQueueCard({
                 </th>
                 <th scope="col">{t('queue.colId')}</th>
                 <th scope="col">{t('queue.colSubject')}</th>
-                <th scope="col">Owner</th>
+                <th scope="col">{t("queue.colOwner", "Owner")}</th>
                 <th scope="col">{t('queue.colStatus')}</th>
                 {visibleColumns.has("priority") && (
                   <th

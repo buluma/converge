@@ -7,7 +7,8 @@ import type { ColumnKey } from "@/src/components/ColumnPicker";
 
 vi.mock("@/src/components/I18nProvider", () => ({
   useI18n: () => ({
-    t: (key: string, vars?: Record<string, string | number>) => (vars ? `${key}:${Object.values(vars).join(",")}` : key),
+    t: (key: string, vars?: Record<string, string | number> | string) =>
+      !vars ? key : `${key}:${typeof vars === "string" ? vars : Object.values(vars).join(",")}`,
   }),
 }));
 
@@ -146,7 +147,7 @@ describe("IssueQueueCard", () => {
   it("renders the queue title and toggles collapsed state", () => {
     const props = renderCard();
     expect(screen.getByText("queue.title")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    fireEvent.click(screen.getByRole("button", { name: "queue.collapse:Collapse" }));
     expect(props.onToggleIssueQueueOpen).toHaveBeenCalledTimes(1);
   });
 
@@ -172,7 +173,7 @@ describe("IssueQueueCard", () => {
 
   it("filters to issues needing attention and resets pagination", () => {
     const props = renderCard();
-    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    fireEvent.click(screen.getByRole("button", { name: "queue.needsAttention:Needs attention" }));
     expect(props.onStatusFilterChange).toHaveBeenCalledWith("@attention");
     expect(props.onResetPage).toHaveBeenCalledOnce();
   });
@@ -228,9 +229,9 @@ describe("IssueQueueCard", () => {
 
   it("indicates active queue views and switches density", () => {
     renderCard({ assignedToMe: true, statusFilter: "@attention" });
-    expect(screen.getByRole("button", { name: "My work", pressed: true })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Needs attention", pressed: true })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Row density"), { target: { value: "comfortable" } });
+    expect(screen.getByRole("button", { name: "queue.myWork:My work", pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "queue.needsAttention:Needs attention", pressed: true })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("queue.rowDensity:Row density"), { target: { value: "comfortable" } });
     expect(screen.getByRole("article")).toHaveAttribute("data-density", "comfortable");
   });
 });

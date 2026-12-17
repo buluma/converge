@@ -66,8 +66,9 @@ export function IssueQueueRow({
   const routeId = issueNumericId ?? issue.id;
   const days = hasMounted ? dueInDays(issue.dueDate) : null;
   const dueLabel = days === null || urgency === "done" ? null
-    : days < 0 ? `${-days}d overdue`
-    : days === 0 ? "Today" : days === 1 ? "Tomorrow" : days <= 7 ? `In ${days} days` : null;
+    : days < 0 ? t("queue.dueLabelOverdue", { count: -days }, "{count}d overdue")
+    : days === 0 ? t("queue.dueLabelToday", "Today") : days === 1 ? t("queue.dueLabelTomorrow", "Tomorrow")
+    : days <= 7 ? t("queue.dueLabelInDays", { count: days }, "In {count} days") : null;
   const owner = issue.assignedToName?.trim();
   const selectableStatuses =
     allowedStatusIds && allowedStatusIds.length > 0
@@ -184,10 +185,19 @@ export function IssueQueueRow({
           {issue.relations.length > 0 && (
             <span className="subject-meta">Relations: {issue.relations.length}</span>
           )}
+          {/* Keep the overdue/soon signal visible when the Due column is hidden. */}
+          {!visibleColumns.has("due") && dueLabel && (urgency === "overdue" || urgency === "soon") && (
+            <span className={`urgency-pill ${urgency}`}>{dueLabel}</span>
+          )}
         </div>
       </td>
       <td>
-        {owner ? <span className="owner" title={owner} aria-label={owner}>{owner.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()}</span> : "—"}
+        {owner ? (
+          <span className="owner" title={owner}>
+            <span aria-hidden="true">{owner.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()}</span>
+            <span className="sr-only">{owner}</span>
+          </span>
+        ) : "—"}
       </td>
       <td onClick={(e) => e.stopPropagation()}>
         <div className="status-cell">
@@ -249,10 +259,10 @@ export function IssueQueueRow({
         </td>
       )}
       {visibleColumns.has("progress") && (
-        <td title="Reported progress is independent of status">
+        <td title={t("queue.reportedProgressHint", "Reported progress is independent of status")}>
           {issue.doneRatio == null ? "—" : (
             <span className="reported-progress">
-              <progress max={100} value={issue.doneRatio} aria-label="Reported progress" />{issue.doneRatio}%
+              <progress max={100} value={issue.doneRatio} aria-label={t("queue.reportedProgress", "Reported progress")} />{issue.doneRatio}%
             </span>
           )}
         </td>

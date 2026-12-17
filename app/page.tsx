@@ -606,13 +606,13 @@ export default function Home() {
     <main className="dashboard queue-dashboard">
       {commandsOpen && (
         <CommandPalette onClose={() => setCommandsOpen(false)} commands={[
-          { label: "New issue", run: () => setShowIssueCreateModal(true) },
-          { label: "My work", run: () => { resetFilters(); setAdvancedFilters({ ...DEFAULT_ADVANCED_FILTERS, assignedToMe: true }); } },
-          { label: "Needs attention", run: () => { resetFilters(); setStatusFilter("@attention"); } },
-          { label: "Reset filters", run: resetFilters },
-          { label: "Keyboard shortcuts", run: () => setShowShortcutHelp(true) },
-          { label: "Reports", run: () => router.push("/reports") },
-          ...savedViews.map(view => ({ label: "View · " + view.name, run: () => applySavedView(view) })),
+          { label: t("commands.newIssue", "New issue"), run: () => setShowIssueCreateModal(true) },
+          { label: t("queue.myWork", "My work"), run: () => { resetFilters(); setAdvancedFilters({ ...DEFAULT_ADVANCED_FILTERS, assignedToMe: true }); setIssueQueueOpen(true); } },
+          { label: t("queue.needsAttention", "Needs attention"), run: () => { resetFilters(); setStatusFilter("@attention"); setIssueQueueOpen(true); } },
+          { label: t("commands.resetFilters", "Reset filters"), run: () => { resetFilters(); setIssueQueueOpen(true); } },
+          { label: t("commands.shortcuts", "Keyboard shortcuts"), run: () => setShowShortcutHelp(true) },
+          { label: t("commands.reports", "Reports"), run: () => router.push("/reports") },
+          ...savedViews.map(view => ({ label: `${t("commands.view", "View")} · ${view.name}`, run: () => applySavedView(view) })),
         ]} />
       )}
       <DashboardHero
@@ -631,7 +631,7 @@ export default function Home() {
             {t("hero.syncStatus", { status: t(`hero.syncStatus${(syncState?.lastSyncStatus ?? "idle").charAt(0).toUpperCase() + (syncState?.lastSyncStatus ?? "idle").slice(1)}`) })}
             {" · "}{lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString() : t("hero.syncWaiting")}
           </span>
-          <button type="button" onClick={() => setCommandsOpen(true)}>Commands <kbd>Ctrl/⌘ K</kbd></button>
+          <button type="button" onClick={() => setCommandsOpen(true)}>{t("commands.title", "Commands")} <kbd>Ctrl/⌘ K</kbd></button>
         </>}
         onOpenShortcuts={() => setShowShortcutHelp(true)}
         onToggleAllMetrics={() => setStoredMetrics(value => value === "true" ? "false" : "true")}
@@ -646,18 +646,20 @@ export default function Home() {
           onChange={project => { setSelectedProject(project); resetPage(); }} /></label>}
         extraFilters={[
           ...(selectedProject ? [{ key: "project", label: selectedProject, remove: () => setSelectedProject(null) }] : []),
-          ...(showFavoritesOnly ? [{ key: "favorites", label: "Favorites", remove: () => setShowFavoritesOnly(false) }] : []),
-          ...(advancedFilters.assignedToMe ? [{ key: "mine", label: "My work", remove: () => setAdvancedFilters({ ...advancedFilters, assignedToMe: false }) }] : []),
+          ...(showFavoritesOnly ? [{ key: "favorites", label: t("queue.favorites", "Favorites"), remove: () => setShowFavoritesOnly(false) }] : []),
+          ...(advancedFilters.assignedToMe ? [{ key: "mine", label: t("queue.myWork", "My work"), remove: () => setAdvancedFilters({ ...advancedFilters, assignedToMe: false }) }] : []),
         ]}
         presets={<SessionPresets statusFilter={statusFilter} priorityFilter={priorityFilter} search={search}
           showFavoritesOnly={showFavoritesOnly} assignedToMe={advancedFilters.assignedToMe}
           onApplyPreset={preset => {
-            resetFilters();
+            // A preset only stores these fields, so leave project, sort,
+            // search mode and the other advanced filters as they are.
             setStatusFilter(preset.statusFilter);
             setPriorityFilter(preset.priorityFilter);
             setSearch(preset.search);
             setShowFavoritesOnly(preset.showFavoritesOnly);
-            setAdvancedFilters({ ...DEFAULT_ADVANCED_FILTERS, assignedToMe: Boolean(preset.assignedToMe) });
+            setAdvancedFilters(current => ({ ...current, assignedToMe: Boolean(preset.assignedToMe) }));
+            resetPage();
           }} />}
         onResetFilters={resetFilters}
         onSelectResult={setSelectedIssueId}
@@ -704,7 +706,7 @@ export default function Home() {
 
       {aiSearchOpen && aiStatus?.available && (
         <section className="card filters-panel">
-          <h3>AI search</h3>
+          <h3>{t("filters.aiSearch", "AI search")}</h3>
           <AiSearchBar />
         </section>
       )}
@@ -767,7 +769,7 @@ export default function Home() {
 
         <details className="card mix-panel" id="summary-insights" open={mixOpen}
           onToggle={event => { if (event.currentTarget.open !== mixOpen) toggleMix(); }}>
-          <summary>Status and priority</summary>
+          <summary>{t("insights.statusAndPriority", "Status and priority")}</summary>
           <InsightsGrid
             topStatuses={summary.topStatuses}
             priorityMix={summary.priorityMix}

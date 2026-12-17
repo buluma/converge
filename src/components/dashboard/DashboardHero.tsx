@@ -51,11 +51,11 @@ export function DashboardHero({
   const { t } = useI18n();
   const metrics = [
     ["Open", t("metrics.openLabel"), stats.open],
-    ["@progress", "In progress", stats.inProgress],
-    ["Overdue", "Overdue", stats.overdue],
+    ["@progress", t("metrics.inProgressLabel", "In progress"), stats.inProgress],
+    ["Overdue", t("metrics.overdueLabel", "Overdue"), stats.overdue],
     ["Blocked", t("metrics.blockedLabel"), stats.blocked],
-    ["@stale", "Stale · 3d+", stats.stale],
-    ["@completed", "Completed", stats.done],
+    ["@stale", t("metrics.staleLabel", "Stale · 3d+"), stats.stale],
+    ["@completed", t("metrics.completedLabel", "Completed"), stats.done],
   ] as const;
 
   return (
@@ -97,13 +97,13 @@ export function DashboardHero({
         ))}
       </div>
       <div className="scope-line">
-        <span>Metrics cover {stats.totalVisible} issues before status filtering · {loaded} of {stats.total} loaded
-          {loaded < stats.total && " · Narrow search to include other matches"}</span>
+        <span>{t("metrics.scope", { visible: stats.totalVisible, loaded, total: stats.total }, "Metrics cover {visible} issues before status filtering · {loaded} of {total} loaded")}
+          {loaded < stats.total && ` · ${t("metrics.scopeNarrow", "Narrow search to include other matches")}`}</span>
         {showAllMetrics && (
           <div id="metrics-grid">
-            <span>{t("metrics.dueTodayInfo", { count: stats.dueToday })} · Due soon {stats.dueSoon}</span>
+            <span>{t("metrics.dueTodayInfo", { count: stats.dueToday })} · {t("metrics.dueSoonInfo", { count: stats.dueSoon }, "Due soon {count}")}</span>
             <span>{t("metrics.avgOpenAgeInfo", { days: stats.avgOpenAgeDays })}</span>
-            <span>{stats.completion}% completed by status · {stats.avgDoneRatio}% average reported progress</span>
+            <span>{t("metrics.completionInfo", { completion: stats.completion, progress: stats.avgDoneRatio }, "{completion}% completed by status · {progress}% average reported progress")}</span>
             <a href="/ai-summaries">{t("metrics.aiInsightsLabel")} ({aiSummaryCount})</a>
           </div>
         )}

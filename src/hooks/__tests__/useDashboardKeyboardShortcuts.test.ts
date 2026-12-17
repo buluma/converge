@@ -150,6 +150,21 @@ describe("useDashboardKeyboardShortcuts", () => {
     expect(typeof updater === "function" ? updater(false) : updater).toBe(true);
   });
 
+  it("? closes the shortcut help even though it is an open modal dialog", () => {
+    const params = baseParams({ showShortcutHelp: true });
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    try {
+      renderHook(() => useDashboardKeyboardShortcuts(params));
+      fireKey("?");
+      expect(params.setShowShortcutHelp).toHaveBeenCalledWith(false);
+    } finally {
+      document.body.removeChild(dialog);
+    }
+  });
+
   it("a toggles AI search only when AI is available", () => {
     const params = baseParams({ aiAvailable: false });
     renderHook(() => useDashboardKeyboardShortcuts(params));

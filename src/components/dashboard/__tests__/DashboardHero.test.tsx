@@ -7,7 +7,7 @@ vi.mock("@/src/components/I18nProvider", () => ({
   useI18n: () => ({
     t: (key: string, vars?: Record<string, string | number> | string, fallback?: string) => {
       if (typeof vars === "string") return vars;
-      return fallback ?? key;
+      return Object.entries(vars ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), fallback ?? key);
     },
   }),
 }));

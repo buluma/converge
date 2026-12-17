@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { IssueQueueRow, type IssueQueueRowCallbacks } from "@/src/components/dashboard/IssueQueueRow";
 import type { Issue, StatusCatalog } from "@/src/types/dashboard";
 import type { ColumnKey } from "@/src/components/ColumnPicker";
+import { I18nProvider } from "@/src/components/I18nProvider";
 
 function makeIssue(over: Partial<Issue> = {}): Issue {
   return {
@@ -74,11 +75,13 @@ function renderRow(over: Partial<Parameters<typeof IssueQueueRow>[0]> = {}) {
     ...over,
   };
   const utils = render(
-    <table>
-      <tbody>
-        <IssueQueueRow {...props} />
-      </tbody>
-    </table>,
+    <I18nProvider>
+      <table>
+        <tbody>
+          <IssueQueueRow {...props} />
+        </tbody>
+      </table>
+    </I18nProvider>,
   );
   return { props, ...callbacks, ...utils };
 }
@@ -152,5 +155,41 @@ describe("IssueQueueRow", () => {
   it("does not show a blocked pill for a plain in-progress status", () => {
     renderRow({ issue: makeIssue({ statusName: "In Progress" }) });
     expect(screen.queryByText("blocked")).toBeNull();
+  });
+
+  it("announces the owner's name rather than their initials", () => {
+    renderRow({ issue: makeIssue({ assignedToName: "Alex Smith" }) });
+    expect(screen.getByText("Alex Smith")).toHaveClass("sr-only");
+    expect(screen.getByText("AS")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  describe("due urgency", () => {
+    function localDate(offsetDays: number) {
+      const date = new Date();
+      date.setDate(date.getDate() + offsetDays);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    }
+
+    it("marks an overdue issue in the subject cell when the Due column is hidden", () => {
+      const { container } = renderRow({
+        issue: makeIssue({ dueDate: localDate(-3) }),
+        visibleColumns: new Set<ColumnKey>(["priority", "updated"]),
+      });
+      expect(container.querySelector(".subject-cell .urgency-pill.overdue")).toHaveTextContent("3d overdue");
+    });
+
+    it("leaves the signal to the Due column when it is shown", () => {
+      const { container } = renderRow({ issue: makeIssue({ dueDate: localDate(-3) }) });
+      expect(container.querySelector(".subject-cell .urgency-pill")).toBeNull();
+      expect(container.querySelector("time.due-badge.overdue")).toHaveTextContent("3d overdue");
+    });
+
+    it("does not mark an issue that is not due soon", () => {
+      const { container } = renderRow({
+        issue: makeIssue({ dueDate: localDate(20) }),
+        visibleColumns: new Set<ColumnKey>(["priority", "updated"]),
+      });
+      expect(container.querySelector(".subject-cell .urgency-pill")).toBeNull();
+    });
   });
 });

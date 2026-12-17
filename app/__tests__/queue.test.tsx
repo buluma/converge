@@ -2,13 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { I18nProvider } from "@/src/components/I18nProvider";
 import { ToastProvider } from "@/src/components/ToastProvider";
-import Home from "../page";
+import Home from "@/app/page";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ prefetch: vi.fn() }) }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
-it("filters the queue from metrics and commands, then opens a local full-text result", async () => {
+function renderDashboard() {
   const items = Array.from({ length: 24 }, (_, i) => ({
     id: "ticket-" + i, redmineIssueId: i + 100, statusName: i ? "New" : "Resolved",
     statusId: i ? 1 : 2, subject: "Review deployment " + i, doneRatio: 20,
@@ -28,6 +31,11 @@ it("filters the queue from metrics and commands, then opens a local full-text re
   });
   vi.stubGlobal("fetch", fetchMock);
   render(<I18nProvider><ToastProvider><Home /></ToastProvider></I18nProvider>);
+  return { fetchMock };
+}
+
+it("filters the queue from metrics and commands, then opens a local full-text result", async () => {
+  const { fetchMock } = renderDashboard();
   const queue = within(await screen.findByRole("table"));
   await queue.findByText("Review deployment 0");
   fireEvent.click(screen.getByRole("button", { name: /Completed\s*1/ }));
@@ -42,4 +50,27 @@ it("filters the queue from metrics and commands, then opens a local full-text re
   fireEvent.click(await screen.findByText("Local ticket"));
   expect(await screen.findByRole("heading", { name: "Local ticket" })).toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([url]) => url.includes("searchMode=fts"))).toBe(false);
+});
+
+it("reopens a collapsed queue when a command changes the filters", async () => {
+  renderDashboard();
+  await within(await screen.findByRole("table")).findByText("Review deployment 0");
+  fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Commands" })).getByText("Needs attention"));
+  expect(screen.getByRole("table")).toBeInTheDocument();
+});
+
+it("applies a session preset without clearing the filters it does not store", async () => {
+  renderDashboard();
+  await within(await screen.findByRole("table")).findByText("Review deployment 0");
+  const sort = screen.getByLabelText("Sort") as HTMLSelectElement;
+  fireEvent.change(sort, { target: { value: "priority" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save for session" }));
+  fireEvent.change(screen.getByLabelText("Preset name"), { target: { value: "Urgent" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const presets = screen.getByLabelText("Session presets") as HTMLSelectElement;
+  fireEvent.change(presets, { target: { value: within(presets).getByText("Urgent").getAttribute("value") } });
+  expect(sort.value).toBe("priority");
 });

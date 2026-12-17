@@ -21,8 +21,8 @@ const navItems: NavItem[] = [
   { href: "/wakatime", labelKey: "nav.wakatime", icon: "M20 13a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M12 13V8M9 2h6", group: "Team Ops" },
   { href: "/correlation", labelKey: "nav.correlation", icon: "M2 13h5l3-9 4 16 3-7h5", group: "Team Ops" },
   { href: "/reports", labelKey: "nav.reports", icon: "M4 3v17h17M9 16v-5m5 5V6m5 10V9", group: "Reporting", mobilePrimary: true },
-  { href: "/webhooks", labelKey: "nav.webhooks", icon: "M9 15l6-6M10 8l3-3a4 4 0 0 1 6 6l-3 3M14 16l-3 3a4 4 0 0 1-6-6l3-3", group: "System" },
-  { href: "/api-docs", labelKey: "nav.apiDocs", icon: "M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15", group: "System" },
+  { href: "/webhooks", labelKey: "nav.webhooks", icon: "M9 15l6-6M10 8l3-3a4 4 0 0 1 6 6l-3 3M14 16l-3 3a4 4 0 0 1-6-6l3-3", group: "Integrations" },
+  { href: "/api-docs", labelKey: "nav.apiDocs", icon: "M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15", group: "Integrations" },
   { href: "/ops", labelKey: "nav.ops", icon: "M3 6h18M3 12h18M3 18h18M8 4v4m8 2v4M6 16v4", group: "System" },
 ];
 

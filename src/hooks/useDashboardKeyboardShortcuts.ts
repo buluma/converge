@@ -17,7 +17,7 @@ export interface UseDashboardKeyboardShortcutsParams {
   setAiSearchOpen: Dispatch<SetStateAction<boolean>>;
 }
 
-/** Global dashboard keyboard shortcuts: /, f, r, g, o, ?, a, Alt+1-4, Escape. */
+/** Global dashboard keyboard shortcuts: Ctrl/Cmd+K, /, f, r, g, o, ?, a, Alt+1-4, Escape. */
 export function useDashboardKeyboardShortcuts({
   onOpenCommands,
   showShortcutHelp,
@@ -52,6 +52,14 @@ export function useDashboardKeyboardShortcuts({
         if (selectedIssueId) {
           setSelectedIssueId(null);
         }
+        return;
+      }
+
+      // The shortcut help is itself a modal dialog, so its "?" toggle has to
+      // run before the open-dialog guard below or it could never close.
+      if (event.key === "?" && showShortcutHelp && !inTypingField) {
+        event.preventDefault();
+        setShowShortcutHelp(false);
         return;
       }
 

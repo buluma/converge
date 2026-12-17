@@ -43,7 +43,7 @@
       "teamOps": "Team Ops",
       "reporting": "Reporting",
       "integrations": "Integrations",
-      "system": "Administration",
+      "system": "System",
       "other": "Other",
       "activity": "Activity"
     },
@@ -344,7 +344,15 @@
     "aiInsightsLabel": "AI Insights",
     "aiInsightsNone": "No available AI insights. Check again later!",
     "aiInsightsOne": "1 AI insight generated",
-    "aiInsightsMany": "{count} AI insights generated"
+    "aiInsightsMany": "{count} AI insights generated",
+    "inProgressLabel": "In progress",
+    "overdueLabel": "Overdue",
+    "staleLabel": "Stale · 3d+",
+    "completedLabel": "Completed",
+    "scope": "Metrics cover {visible} issues before status filtering · {loaded} of {total} loaded",
+    "scopeNarrow": "Narrow search to include other matches",
+    "dueSoonInfo": "Due soon {count}",
+    "completionInfo": "{completion}% completed by status · {progress}% average reported progress"
   },
   "filters": {
     "status": "Status",
@@ -367,14 +375,19 @@
     "modeHybrid": "Hybrid",
     "aiSearchBtn": "🤖 AI Search",
     "ftsSearchBtn": "🔍 Full-text Search",
-    "ftsClose": "Close"
+    "ftsClose": "Close",
+    "staleBucket": "Stale",
+    "showFilters": "Show filters",
+    "hideFilters": "Hide filters",
+    "aiSearch": "AI search"
   },
   "insights": {
     "statusMixTitle": "Status Mix",
     "statusMixDesc": "Click a status to filter quickly.",
     "noStatusData": "No status data yet.",
     "priorityMixTitle": "Priority Mix",
-    "noPriorityData": "No priority data yet."
+    "noPriorityData": "No priority data yet.",
+    "statusAndPriority": "Status and priority"
   },
   "collapsible": {
     "collapse": "Collapse",
@@ -433,7 +446,22 @@
     "attachmentsCount": "Attachments: {count}",
     "relationsCount": "Relations: {count}",
     "assignedToMeOn": "👤 Assigned to Me",
-    "assignedToMeOff": "👤 Not Assigned to Me"
+    "assignedToMeOff": "👤 Not Assigned to Me",
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "myWork": "My work",
+    "needsAttention": "Needs attention",
+    "favorites": "Favorites",
+    "rowDensity": "Row density",
+    "densityCompact": "Compact",
+    "densityComfortable": "Comfortable",
+    "colOwner": "Owner",
+    "dueLabelOverdue": "{count}d overdue",
+    "dueLabelToday": "Today",
+    "dueLabelTomorrow": "Tomorrow",
+    "dueLabelInDays": "In {count} days",
+    "reportedProgress": "Reported progress",
+    "reportedProgressHint": "Reported progress is independent of status"
   },
   "pagination": {
     "pageInfo": "Page {current} of {max}",
@@ -1155,7 +1183,10 @@
     "placeholder": "e.g. Blocked + High Priority",
     "noViews": "No saved views yet.",
     "reorder": "Reorder",
-    "done": "Done"
+    "done": "Done",
+    "sessionPresets": "Session presets",
+    "presetName": "Preset name",
+    "saveForSession": "Save for session"
   },
   "recurringTickets": {
     "title": "Recurring Tickets",
@@ -1230,5 +1261,16 @@
     "colError": "Last Error",
     "projectIdPlaceholder": "Leave blank to derive from Parent Issue ID",
     "projectIdHint": "Optional — if left blank, looked up from the Parent Issue's own Redmine project on save."
+  },
+  "commands": {
+    "title": "Commands",
+    "find": "Find a command",
+    "placeholder": "Search actions and saved views",
+    "none": "No matching commands",
+    "newIssue": "New issue",
+    "resetFilters": "Reset filters",
+    "shortcuts": "Keyboard shortcuts",
+    "reports": "Reports",
+    "view": "View"
   }
 }

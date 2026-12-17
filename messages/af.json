@@ -345,7 +345,15 @@
     "aiInsightsOne": "1 KI-insig gegenereer",
     "aiInsightsMany": "{count} KI-insigte gegenereer",
     "expandAll": "All metrics",
-    "collapseAll": "Show less"
+    "collapseAll": "Show less",
+    "inProgressLabel": "Aan die gang",
+    "overdueLabel": "Agterstallig",
+    "staleLabel": "Onaktief · 3d+",
+    "completedLabel": "Voltooi",
+    "scope": "Maatstawwe dek {visible} kwessies voor statusfiltrering · {loaded} van {total} gelaai",
+    "scopeNarrow": "Verfyn die soektog om ander resultate in te sluit",
+    "dueSoonInfo": "Binnekort sperdatum: {count}",
+    "completionInfo": "{completion}% voltooi volgens status · {progress}% gemiddelde gerapporteerde vordering"
   },
   "filters": {
     "status": "Status",
@@ -368,14 +376,19 @@
     "modeHybrid": "Hibried",
     "aiSearchBtn": "🤖 AI Soek",
     "ftsSearchBtn": "🔍 Voltekssoektog",
-    "ftsClose": "Maak toe"
+    "ftsClose": "Maak toe",
+    "staleBucket": "Onaktief",
+    "showFilters": "Wys filters",
+    "hideFilters": "Versteek filters",
+    "aiSearch": "KI-soektog"
   },
   "insights": {
     "statusMixTitle": "Statusmengsel",
     "statusMixDesc": "Klik 'n status om vinnig te filter.",
     "noStatusData": "Nog geen statusdata nie.",
     "priorityMixTitle": "Prioriteitsmengsel",
-    "noPriorityData": "Nog geen prioriteitsdata nie."
+    "noPriorityData": "Nog geen prioriteitsdata nie.",
+    "statusAndPriority": "Status en prioriteit"
   },
   "collapsible": {
     "collapse": "Ineenstort",
@@ -435,7 +448,22 @@
     "bulkHint": "Select issues to bulk-edit.",
     "queue.colActivity": "Activity",
     "assignedToMeOn": "👤 Assigned to Me",
-    "assignedToMeOff": "👤 Not Assigned to Me"
+    "assignedToMeOff": "👤 Not Assigned to Me",
+    "collapse": "Vou in",
+    "expand": "Vou uit",
+    "myWork": "My werk",
+    "needsAttention": "Vereis aandag",
+    "favorites": "Gunstelinge",
+    "rowDensity": "Rydigtheid",
+    "densityCompact": "Kompak",
+    "densityComfortable": "Ruim",
+    "colOwner": "Eienaar",
+    "dueLabelOverdue": "{count}d agterstallig",
+    "dueLabelToday": "Vandag",
+    "dueLabelTomorrow": "Môre",
+    "dueLabelInDays": "Oor {count} dae",
+    "reportedProgress": "Gerapporteerde vordering",
+    "reportedProgressHint": "Gerapporteerde vordering is onafhanklik van status"
   },
   "pagination": {
     "pageInfo": "Bladsy {current} van {max}",
@@ -1156,7 +1184,10 @@
     "placeholder": "bv. Geblokkeer + Hoë Prioriteit",
     "noViews": "Nog geen gestoorde aansigte nie.",
     "reorder": "Herorganiseer",
-    "done": "Klaar"
+    "done": "Klaar",
+    "sessionPresets": "Sessie-voorinstellings",
+    "presetName": "Voorinstellingnaam",
+    "saveForSession": "Stoor vir sessie"
   },
   "recurringTickets": {
     "title": "Recurring Tickets",
@@ -1231,5 +1262,16 @@
     "colError": "Last Error",
     "projectIdPlaceholder": "Leave blank to derive from Parent Issue ID",
     "projectIdHint": "Optional — if left blank, looked up from the Parent Issue's own Redmine project on save."
+  },
+  "commands": {
+    "title": "Opdragte",
+    "find": "Soek 'n opdrag",
+    "placeholder": "Soek aksies en gestoorde aansigte",
+    "none": "Geen ooreenstemmende opdragte nie",
+    "newIssue": "Nuwe kwessie",
+    "resetFilters": "Herstel filters",
+    "shortcuts": "Sleutelbordkortpaaie",
+    "reports": "Verslae",
+    "view": "Aansig"
   }
 }

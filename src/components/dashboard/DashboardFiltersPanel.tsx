@@ -88,8 +88,9 @@ export function DashboardFiltersPanel({
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const buckets: Record<string, string> = {
-    "@attention": "Needs attention", "@completed": "Completed", "@progress": "In progress", "@stale": "Stale",
-    Open: "Open", Overdue: "Overdue", Blocked: "Blocked",
+    "@attention": t("queue.needsAttention", "Needs attention"), "@completed": t("metrics.completedLabel", "Completed"),
+    "@progress": t("metrics.inProgressLabel", "In progress"), "@stale": t("filters.staleBucket", "Stale"),
+    Open: t("metrics.openLabel", "Open"), Overdue: t("metrics.overdueLabel", "Overdue"), Blocked: t("metrics.blockedLabel", "Blocked"),
   };
   const activeFilters: { key: string; label: string; remove: () => void }[] = [...extraFilters];
   if (statusFilter) activeFilters.push({ key: "status", label: `${t("filters.status")}: ${buckets[statusFilter] ?? statusFilter}`, remove: () => onStatusFilterChange("") });
@@ -106,7 +107,7 @@ export function DashboardFiltersPanel({
     <section className="card filters-panel">
       <div className="filters-grid home-filters-grid" data-expanded={expanded}>
         <button type="button" className="mobile-filters" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-          {expanded ? "Hide filters" : "Show filters"}
+          {expanded ? t("filters.hideFilters", "Hide filters") : t("filters.showFilters", "Show filters")}
         </button>
         <label className="filter-field">
           {t('filters.status')}
