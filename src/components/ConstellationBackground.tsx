@@ -28,7 +28,7 @@ type Star = { x: number; y: number; vx: number; vy: number; r: number; phase: nu
 export function ConstellationBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { resolvedTheme } = useTheme();
-  const enabled = usePathname() !== "/" && resolvedTheme === "dark";
+  const enabled = !["/", "/personal-tickets"].includes(usePathname()) && resolvedTheme === "dark";
 
   useEffect(() => {
     if (!enabled) return;

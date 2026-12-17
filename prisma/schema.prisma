@@ -178,6 +178,8 @@ model Issue {
   aiSummaries         AiSummary[]
   chatMessages        AiChatMessage[]
   internalNotes       InternalNote[]
+  personalPlan        PersonalPlan?
+  personalFiles       PersonalFile[]
   recurringInstance   RecurringTicketInstance?
   gr8rTaskLink        Gr8rTaskLink?
   lastActivityAt      DateTime?
@@ -192,6 +194,33 @@ model Issue {
   @@index([userId, lastActivityAt])
   @@index([parentIssueId])
   @@index([userId, source])
+}
+
+// Personal organization is independent of Redmine fields and sync.
+model PersonalPlan {
+  issueId    String  @id
+  issue      Issue   @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  parentId   String?
+  tags       String  @default("")
+  pinned     Boolean @default(false)
+  archived   Boolean @default(false)
+  triaged    Boolean @default(false)
+  email      Boolean @default(false)
+  snooze     String?
+  reminder   String?
+  repeat     String?
+  nextId     String?
+  mergedInto String?
+}
+
+model PersonalFile {
+  id       String @id @default(cuid())
+  issueId  String
+  issue    Issue  @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  filename String
+  content  Bytes
+
+  @@index([issueId])
 }
 
 model IssueAttachment {

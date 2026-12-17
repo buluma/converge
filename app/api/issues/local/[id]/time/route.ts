@@ -6,6 +6,7 @@ import { trackFailure } from "@/src/lib/telemetry";
 
 const logTimeSchema = z.object({
   hours: z.number().positive(),
+  version: z.string().datetime().optional(),
   comments: z.string().optional().nullable(),
 });
 
@@ -35,24 +36,24 @@ export async function POST(
       return NextResponse.json({ error: "Invalid request", details: parsed.error.flatten() }, { status: 400 });
     }
 
-    const entry = await prisma.timeEntry.create({
-      data: {
-        issueId: id,
-        userId: user.id,
-        hours: parsed.data.hours,
-        spentOn: new Date(),
-        activityId: 31,
-        activityName: "Development",
-        comments: parsed.data.comments ?? null,
-      },
+    const { version, hours, comments } = parsed.data;
+    const result = await prisma.$transaction(async tx => {
+      const updatedAt = new Date(Math.max(Date.now(), version ? Date.parse(version) + 1 : 0));
+      const changed = await tx.issue.updateMany({
+        where: { id, userId: user.id, source: "local", updatedAt: version ? new Date(version) : undefined },
+        data: { updatedAt, lastActivityAt: new Date(), lastActivityType: "time_logged" },
+      });
+      if (!changed.count) return null;
+      const entry = await tx.timeEntry.create({
+        data: {
+          issueId: id, userId: user.id, hours, comments: comments ?? null,
+          spentOn: new Date(), activityId: 31, activityName: "Development",
+        },
+      });
+      return { entry, updatedAt };
     });
-
-    await prisma.issue.update({
-      where: { id },
-      data: { lastActivityAt: new Date(), lastActivityType: "time_logged" },
-    });
-
-    return NextResponse.json({ entry }, { status: 201 });
+    if (!result) return NextResponse.json({ error: "Ticket changed. Reload before logging time." }, { status: 409 });
+    return NextResponse.json(result, { status: 201 });
   } catch (error) {
     trackFailure({ event: "issues.local.time.failed", error, metricName: "issues_local_time_failed" });
     return NextResponse.json(

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { priorities, trackers, views } from "./personal-ticket-options";
 
 export const connectSchema = z.object({
   baseUrl: z.string().url(),
@@ -121,3 +122,56 @@ export const timeEntryUpdateSchema = z.object({
 }).refine((v) => v.hours !== undefined || v.activityId !== undefined || v.comment !== undefined || v.spentOn !== undefined, {
   message: "At least one field must be provided",
 });
+
+export const personalTimeZoneSchema = z.string().max(100).refine(zone => {
+  try { new Intl.DateTimeFormat("en", { timeZone: zone }); return true; } catch { return false; }
+});
+const text = z.string().max(500);
+export const personalQuerySchema = z.union([
+  z.object({ ticket: text, timeZone: personalTimeZoneSchema }),
+  z.object({ parents: text }),
+  z.object({
+    rowsOnly: z.boolean().optional(),
+    layout: z.enum(["List", "Kanban", "Calendar"]).optional(),
+    today: z.string().date(), timeZone: personalTimeZoneSchema, page: z.number().int().positive(), pageSize: z.number().int().min(1).max(100),
+    filters: z.object({
+      view: z.enum(views), search: text, status: text, tracker: text, priority: text, source: text,
+      tag: text, due: text, sort: text, group: z.boolean(),
+    }),
+  }),
+]);
+
+const id = z.string().min(1).max(128);
+const date = z.string().date().nullable();
+export const personalPlanSchema = z.object({
+  tags: z.string().max(500), pinned: z.boolean(), archived: z.boolean(), triaged: z.boolean(),
+  snooze: date, reminder: date, parentId: id.nullable(),
+  repeat: z.enum(["daily", "weekly", "monthly"]).nullable(),
+}).partial().strict();
+const fields = z.object({
+  subject: z.string().trim().min(1).max(500), description: z.string().max(100000).nullable(),
+  priority: z.string().min(1).max(80), tracker: z.string().min(1).max(80),
+  statusName: z.string().min(1).max(80), doneRatio: z.number().int().min(0).max(100),
+  estimatedHours: z.number().min(0).max(100000).nullable(), startDate: date, dueDate: date,
+  plan: personalPlanSchema,
+}).partial().strict();
+const ids = z.array(id).min(1).max(100);
+const versions = z.record(id, z.string().datetime());
+export const personalCommandSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("create"), changes: fields.extend({ subject: z.string().trim().min(1).max(500) }) }),
+  z.object({ action: z.literal("edit"), versions, ids, changes: fields }),
+  z.object({ action: z.literal("merge"), versions, ids: ids.min(2), target: id }),
+  z.object({ action: z.literal("delete"), versions, ids }),
+]);
+export type PersonalChanges = z.infer<typeof fields>;
+export type PersonalCommand = z.infer<typeof personalCommandSchema>;
+
+export const personalProposalSchema = z.object({
+  summary: z.string().max(5000),
+  subject: z.string().min(1).max(500).optional(),
+  tracker: z.enum(trackers).optional(),
+  priority: z.enum(priorities).optional(),
+  subtasks: z.array(z.string().min(1).max(500)).max(10).optional(),
+});
+
+export const personalAssistantSchema = z.object({ ids: z.array(z.string()).min(1).max(50), daily: z.boolean() });

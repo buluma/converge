@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSessionUserId } from "@/src/lib/session";
 import { PersonalTicketsDashboard } from "../heimdall/personal-tickets-activity";
-import { PersonalTicketsHeader } from "./personal-tickets-header";
+import "./personal.css";
 
 export const runtime = "nodejs";
 
@@ -12,8 +12,7 @@ export default async function PersonalTicketsPage() {
   }
 
   return (
-    <main className="dashboard reports-v2">
-      <PersonalTicketsHeader />
+    <main className="dashboard queue-dashboard personal">
       <PersonalTicketsDashboard />
     </main>
   );
