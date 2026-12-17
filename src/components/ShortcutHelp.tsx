@@ -17,6 +17,7 @@ const shortcuts: Shortcut[] = [
   { key: "Escape", descriptionKey: "shortcuts.keys.Escape_desc", category: "Navigation" },
   
   // Actions
+  { key: "Ctrl/⌘ K", descriptionKey: "shortcuts.keys.commands", category: "Actions" },
   { key: "a", descriptionKey: "shortcuts.keys.a_desc", category: "Actions" },
   { key: "r", descriptionKey: "shortcuts.keys.r_desc", category: "Actions" },
   { key: "f", descriptionKey: "shortcuts.keys.f_desc", category: "Actions" },

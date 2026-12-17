@@ -265,3 +265,22 @@ describe("useIssueFiltering", () => {
     });
   });
 });
+
+describe("queue metrics", () => {
+  const issues = [
+    makeIssue({ id: "stale", lastActivityAt: "2020-01-01T00:00:00Z" }),
+    makeIssue({ id: "done", statusName: "Resolved" }),
+    makeIssue({ id: "moving", statusName: "Ongoing", lastActivityAt: new Date().toISOString() }),
+    makeIssue({ id: "blocked", statusName: "Waiting", lastActivityAt: new Date().toISOString() }),
+  ];
+  it.each([
+    ["@stale", ["stale"]],
+    ["@completed", ["done"]],
+    ["@progress", ["moving"]],
+    ["@attention", ["stale", "blocked"]],
+  ])("matches the full %s bucket without changing the metric scope", (statusFilter, expected) => {
+    const { result } = renderFiltering({ issues, statusFilter });
+    expect(result.current.visibleIssues.map(issue => issue.id)).toEqual(expected);
+    expect(result.current.summary.totalVisible).toBe(4);
+  });
+});

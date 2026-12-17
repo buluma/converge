@@ -36,7 +36,10 @@ function renderHero(overrides: Partial<Parameters<typeof DashboardHero>[0]> = {}
     manualRefreshBusy: false,
     showAllMetrics: false,
     onManualPull: vi.fn(),
-    onResetFilters: vi.fn(),
+    loaded: 20,
+    statusFilter: "",
+    onFilter: vi.fn(),
+    header: null,
     onOpenShortcuts: vi.fn(),
     onToggleAllMetrics: vi.fn(),
     aiStatusIndicator: <div data-testid="ai-status">ai</div>,
@@ -47,20 +50,27 @@ function renderHero(overrides: Partial<Parameters<typeof DashboardHero>[0]> = {}
 }
 
 describe("DashboardHero", () => {
-  it("renders only 3 primary metric cards in compact mode", () => {
-    renderHero({ showAllMetrics: false });
-    expect(screen.queryByText("metrics.deliveryHealthLabel")).toBeNull();
-    expect(screen.queryByText("metrics.blockedLabel")).toBeNull();
-    expect(screen.queryByText("metrics.staleQueueLabel")).toBeNull();
+  it("shows all six queue filters in compact mode and labels the loaded subset", () => {
+    const props = renderHero();
+    expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(6);
+    expect(screen.getByText(/20 of 30 loaded/)).toBeInTheDocument();
     expect(screen.queryByText("metrics.aiInsightsLabel")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Open|openLabel/ }));
+    expect(props.onFilter).toHaveBeenCalledWith("Open");
+  });
+
+  it.each(["@progress", "Overdue", "@stale"])("clears the selected %s metric", statusFilter => {
+    const props = renderHero({ statusFilter });
+    fireEvent.click(screen.getByRole("button", { pressed: true }));
+    expect(props.onFilter).toHaveBeenCalledWith("");
   });
 
   it("renders all metric cards when showAllMetrics is true", () => {
     renderHero({ showAllMetrics: true });
-    expect(screen.getByText("metrics.deliveryHealthLabel")).toBeInTheDocument();
+    expect(screen.getByText(/40% completed by status · 50% average reported progress/)).toBeInTheDocument();
     expect(screen.getByText("metrics.blockedLabel")).toBeInTheDocument();
-    expect(screen.getByText("metrics.staleQueueLabel")).toBeInTheDocument();
-    expect(screen.getByText("metrics.aiInsightsLabel")).toBeInTheDocument();
+    expect(screen.getByText(/Stale/)).toBeInTheDocument();
+    expect(screen.getByText(/metrics.aiInsightsLabel/)).toBeInTheDocument();
   });
 
   it("invokes callbacks when action buttons are clicked", () => {
@@ -68,9 +78,6 @@ describe("DashboardHero", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "hero.forceRefresh" }));
     expect(props.onManualPull).toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "hero.resetFilters" }));
-    expect(props.onResetFilters).toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "hero.shortcutsBtn" }));
     expect(props.onOpenShortcuts).toHaveBeenCalled();

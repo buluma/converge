@@ -3,11 +3,11 @@
 import { useI18n } from "@/src/components/I18nProvider";
 import { ColumnPicker, type ColumnKey } from "@/src/components/ColumnPicker";
 import { ExportButton } from "@/src/components/ExportButton";
-import { ProjectFilter } from "@/src/components/ProjectFilter";
+import { useStoredString } from "@/src/hooks/useStoredPreference";
 import { SkeletonTable } from "@/src/components/SkeletonTable";
 import { PAGE_SIZE_OPTIONS } from "@/src/hooks/usePageSize";
 import { issueNumericId as toIssueNumericId } from "@/src/lib/issue-utils";
-import type { FilterPreset, Issue, StatusCatalog } from "@/src/types/dashboard";
+import type { Issue, StatusCatalog } from "@/src/types/dashboard";
 import { IssueQueueRow } from "@/src/components/dashboard/IssueQueueRow";
 
 export interface IssueQueueSummary {
@@ -30,7 +30,6 @@ interface IssueQueueCardProps {
   refreshError?: string | null;
   onRetryRefresh?: () => void;
   visibleIssues: Issue[];
-  issues: Issue[];
   summary: IssueQueueSummary;
 
   issueQueueOpen: boolean;
@@ -53,15 +52,6 @@ interface IssueQueueCardProps {
   onStatusFilterChange: (value: string) => void;
   onResetPage: () => void;
 
-  filterPresets: FilterPreset[];
-  savingPreset: boolean;
-  presetNameInput: string;
-  onPresetNameInputChange: (value: string) => void;
-  onStartSavingPreset: () => void;
-  onCancelSavingPreset: () => void;
-  onConfirmSavingPreset: (snapshot: Omit<FilterPreset, "id" | "name">) => void;
-  onApplyPreset: (preset: FilterPreset) => void;
-
   priorityFilter: string;
   search: string;
   showFavoritesOnly: boolean;
@@ -73,16 +63,15 @@ interface IssueQueueCardProps {
   visibleColumns: Set<ColumnKey>;
   onVisibleColumnsChange: (columns: Set<ColumnKey>) => void;
   selectedProject: string | null;
-  onSelectedProjectChange: (project: string | null) => void;
 
-  onSelectIssueId: (id: number | null) => void;
+  onSelectIssueId: (id: number | string | null) => void;
   selectedAllVisible: boolean;
   onToggleSelectAllVisible: () => void;
   onSort: (column: string) => void;
   getSortIndicator: (column: string) => string;
   allowedStatusIdsByIssue: Record<number, number[]>;
   statusUpdatingIssueIds?: Set<number>;
-  selectedIssueId: number | null;
+  selectedIssueId: number | string | null;
 
   page: number;
   onPageChange: (updater: number | ((current: number) => number)) => void;
@@ -104,7 +93,6 @@ export function IssueQueueCard({
   refreshError = null,
   onRetryRefresh,
   visibleIssues,
-  issues,
   summary,
   issueQueueOpen,
   onToggleIssueQueueOpen,
@@ -123,14 +111,6 @@ export function IssueQueueCard({
   statusFilter,
   onStatusFilterChange,
   onResetPage,
-  filterPresets,
-  savingPreset,
-  presetNameInput,
-  onPresetNameInputChange,
-  onStartSavingPreset,
-  onCancelSavingPreset,
-  onConfirmSavingPreset,
-  onApplyPreset,
   priorityFilter,
   search,
   showFavoritesOnly,
@@ -141,7 +121,6 @@ export function IssueQueueCard({
   visibleColumns,
   onVisibleColumnsChange,
   selectedProject,
-  onSelectedProjectChange,
   onSelectIssueId,
   selectedAllVisible,
   onToggleSelectAllVisible,
@@ -164,51 +143,29 @@ export function IssueQueueCard({
   onHoverLeave,
 }: IssueQueueCardProps) {
   const { t } = useI18n();
-  const hasQueueFilters = Boolean(statusFilter || priorityFilter || search || showFavoritesOnly || assignedToMe);
+  const [density, setDensity] = useStoredString("converge.queue.density", "compact");
+  const maxPage = Math.max(1, Math.ceil(visibleIssues.length / pageSize));
+  const safePage = Math.min(page, maxPage);
+  const hasQueueFilters = Boolean(selectedProject || statusFilter || priorityFilter || search || showFavoritesOnly || assignedToMe);
 
   return (
-    <article id="issue-queue" className="card issues-panel">
+    <article id="issue-queue" className="card issues-panel" data-density={density}>
       <div className="collapsible-head">
         <div>
           <h2>{t('queue.title')}</h2>
           <p className="muted" aria-live="polite" aria-atomic="true">
             {loading ? t('hero.refreshing') : t('queue.loaded', { count: visibleIssues.length })}
-            {summary.open > 0 && <span>{t('queue.openStats', { count: summary.open })}</span>}
-            {summary.inProgress > 0 && <span>{t('queue.inProgressStats', { count: summary.inProgress })}</span>}
-            {summary.blocked > 0 && <span>{t('queue.blockedStats', { count: summary.blocked })}</span>}
-            {summary.overdue > 0 && <span>{t('queue.overdueStats', { count: summary.overdue })}</span>}
           </p>
         </div>
         <div className="queue-actions">
-          <span
-            className={`queue-stat ${summary.overdue > 0 ? "queue-warn" : ""}`}
-            title="Overdue"
-            aria-label={`Overdue: ${summary.overdue}`}
-          >
-            <span aria-hidden="true">⚠️</span> {summary.overdue}
-          </span>
-          <span
-            className={`queue-stat ${summary.blocked > 0 ? "queue-warn" : ""}`}
-            title="Blocked"
-            aria-label={`Blocked: ${summary.blocked}`}
-          >
-            <span aria-hidden="true">🛑</span> {summary.blocked}
-          </span>
-          <span
-            className={`queue-stat ${summary.stale > 0 ? "queue-stale" : ""}`}
-            title="Stale 3+ days"
-            aria-label={`Stale 3+ days: ${summary.stale}`}
-          >
-            <span aria-hidden="true">🕐</span> {summary.stale}
-          </span>
           <button
             type="button"
             className="secondary-button"
             onClick={onToggleIssueQueueOpen}
-            aria-expanded={issueQueueOpen}
+            aria-label={issueQueueOpen ? "Collapse" : "Expand"} aria-expanded={issueQueueOpen}
             aria-controls="issue-queue-content"
           >
-            {issueQueueOpen ? "Collapse" : "Expand"}
+            <span aria-hidden="true">{issueQueueOpen ? "⌃" : "⌄"}</span>
           </button>
         </div>
       </div>
@@ -296,165 +253,24 @@ export function IssueQueueCard({
             </div>
           )}
 
-          {/* Filters Bar */}
-          <div className="filters-bar filters-bar-compact">
-            <div className="quick-filters">
-              <button
-                type="button"
-                className={`quick-filter-btn ${statusFilter === "" ? "active" : ""}`}
-                onClick={() => { onStatusFilterChange(""); onResetPage(); }}
-              >
-                All ({summary.totalVisible})
-              </button>
-              <button
-                type="button"
-                className={`quick-filter-btn quick-open ${statusFilter === "Open" ? "active" : ""}`}
-                onClick={() => { onStatusFilterChange("Open"); onResetPage(); }}
-              >
-                <span aria-hidden="true">🟢</span> Open ({summary.open})
-              </button>
-              <button
-                type="button"
-                className={`quick-filter-btn quick-progress ${statusFilter.toLowerCase().includes("progress") || statusFilter.toLowerCase().includes("dev") ? "active" : ""}`}
-                onClick={() => { onStatusFilterChange("In Progress"); onResetPage(); }}
-              >
-                <span aria-hidden="true">🔵</span> In Progress ({summary.inProgress})
-              </button>
-              <button
-                type="button"
-                className={`quick-filter-btn quick-blocked ${statusFilter.toLowerCase().includes("blocked") ? "active" : ""}`}
-                onClick={() => { onStatusFilterChange("Blocked"); onResetPage(); }}
-              >
-                <span aria-hidden="true">🛑</span> Blocked ({summary.blocked})
-              </button>
-              {summary.overdue > 0 && (
-                <button
-                  type="button"
-                  className={`quick-filter-btn quick-overdue ${statusFilter === "Overdue" ? "active" : ""}`}
-                  onClick={() => { onStatusFilterChange("Overdue"); onResetPage(); }}
-                >
-                  <span aria-hidden="true">⚠️</span> Overdue ({summary.overdue})
-                </button>
-              )}
-            </div>
-
-            <div className="filters-right">
-              {/* Filter Presets */}
-              <div className="queue-view-controls">
-              <div className="filter-presets">
-                <select
-                  className="preset-select"
-                  value=""
-                  onChange={(e) => {
-                    const preset = filterPresets.find((p) => p.id === e.target.value);
-                    if (preset) {
-                      onApplyPreset(preset);
-                    }
-                  }}
-                >
-                  <option value="">{t('queue.presets')}</option>
-                  {filterPresets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="primary-button new-issue-btn"
-                  onClick={onOpenIssueCreateModal}
-                >
-                  {t("queue.newIssue")}
-                </button>
-                <ColumnPicker visibleColumns={visibleColumns} onChange={onVisibleColumnsChange} />
-                {savingPreset ? (
-                  <div className="preset-name-input-group">
-                    <input
-                      autoFocus
-                      type="text"
-                      className="preset-name-input"
-                      placeholder="Preset name…"
-                      value={presetNameInput}
-                      onChange={(e) => onPresetNameInputChange(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && presetNameInput.trim()) {
-                          onConfirmSavingPreset({
-                            statusFilter, priorityFilter, search, showFavoritesOnly,
-                            assignedToMe,
-                          });
-                        } else if (e.key === "Escape") {
-                          onCancelSavingPreset();
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="preset-confirm-btn"
-                      disabled={!presetNameInput.trim()}
-                      onClick={() => {
-                        onConfirmSavingPreset({ statusFilter, priorityFilter, search, showFavoritesOnly });
-                      }}
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      className="preset-cancel-btn"
-                      onClick={onCancelSavingPreset}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="preset-save-btn"
-                    onClick={onStartSavingPreset}
-                    title="Save current filters as preset"
-                  >
-                    Save preset
-                  </button>
-                )}
-              </div>
-              </div>
-              <div className="queue-filter-controls">
-              <ProjectFilter
-                issues={issues}
-                selectedProject={selectedProject}
-                onChange={(project) => {
-                  onSelectedProjectChange(project);
-                  onResetPage();
-                }}
-              />
-              <button
-                type="button"
-                className={`favorite-filter ${assignedToMe ? "active" : ""}`}
-                onClick={() => {
-                  onAssignedToMeChange(!assignedToMe);
-                  onResetPage();
-                }}
-              >
-                {assignedToMe ? t('queue.assignedToMeOn') : t('queue.assignedToMeOff')}
-              </button>
-              <button
-                type="button"
-                className={`favorite-filter ${showFavoritesOnly ? "active" : ""}`}
-                onClick={() => {
-                  onShowFavoritesOnlyChange(!showFavoritesOnly);
-                  onResetPage();
-                }}
-              >
-                {showFavoritesOnly ? t('queue.favoritesOn') : t('queue.favoritesOff')}
-              </button>
-              <ExportButton issues={visibleIssues} format="csv" />
-              <ExportButton issues={visibleIssues} format="print" />
-              </div>
-            </div>
+          <div className="queue-tools">
+            <button type="button" aria-pressed={!statusFilter} onClick={() => { onStatusFilterChange(""); onResetPage(); }}>All ({summary.totalVisible})</button>
+            <button type="button" aria-pressed={assignedToMe} onClick={() => { onAssignedToMeChange(!assignedToMe); onResetPage(); }}>My work</button>
+            <button type="button" aria-pressed={statusFilter === "@attention"} onClick={() => { onStatusFilterChange(statusFilter === "@attention" ? "" : "@attention"); onResetPage(); }}>Needs attention</button>
+            <button type="button" aria-pressed={showFavoritesOnly} onClick={() => { onShowFavoritesOnlyChange(!showFavoritesOnly); onResetPage(); }}>Favorites</button>
+            <select aria-label="Row density" value={density} onChange={event => setDensity(event.target.value)}>
+              <option value="compact">Compact</option>
+              <option value="comfortable">Comfortable</option>
+            </select>
+            <ColumnPicker visibleColumns={visibleColumns} onChange={onVisibleColumnsChange} />
+            <ExportButton issues={visibleIssues} format="csv" />
+            <ExportButton issues={visibleIssues} format="print" />
+            <button type="button" className="new-issue-btn" onClick={onOpenIssueCreateModal}>{t("queue.newIssue")}</button>
           </div>
 
           {(
             <>
-            <div className="issues-table-scroll" role="region" aria-label={t('queue.title')} tabIndex={0}>
+            <div key={safePage} className="issues-table-scroll" role="region" aria-label={t('queue.title')} tabIndex={0}>
             <table className="issues-table" aria-label={t('queue.title')}>
               <thead>
               <tr>
@@ -466,9 +282,9 @@ export function IssueQueueCard({
                     aria-label="Select all visible issues"
                   />
                 </th>
-                <th scope="col" className="drag-col" aria-label={t('queue.reorder', 'Reorder')}></th>
                 <th scope="col">{t('queue.colId')}</th>
                 <th scope="col">{t('queue.colSubject')}</th>
+                <th scope="col">Owner</th>
                 <th scope="col">{t('queue.colStatus')}</th>
                 {visibleColumns.has("priority") && (
                   <th
@@ -510,7 +326,7 @@ export function IssueQueueCard({
               {loading && <SkeletonTable rows={8} columns={6} />}
               {!loading && (() => {
                 const filtered = visibleIssues;
-                const start = (page - 1) * pageSize;
+                const start = (safePage - 1) * pageSize;
                 const paged = filtered.slice(start, start + pageSize);
                 return paged.map((issue) => {
                   const issueNumericId = toIssueNumericId(issue.redmineIssueId);
@@ -518,7 +334,7 @@ export function IssueQueueCard({
                     <IssueQueueRow
                       key={issue.id}
                       issue={issue}
-                      selected={issueNumericId !== null && selectedIssueId === issueNumericId}
+                      selected={selectedIssueId === (issueNumericId ?? issue.id)}
                       inBulkSelection={
                         issueNumericId ? selectedIssueIds.includes(issueNumericId) : false
                       }
@@ -564,8 +380,6 @@ export function IssueQueueCard({
           {(() => {
             const filtered = visibleIssues;
             const filteredTotal = filtered.length;
-            const maxPage = Math.max(1, Math.ceil(filteredTotal / pageSize));
-            const safePage = Math.min(page, maxPage);
             const showPager = filteredTotal > pageSize;
             if (filteredTotal === 0) return null;
             return (
@@ -584,7 +398,7 @@ export function IssueQueueCard({
                   <button
                     type="button"
                     className="pagination-btn"
-                    onClick={() => { onPageChange((p) => Math.max(1, p - 1)); }}
+                    onClick={() => { onPageChange(safePage - 1); }}
                     disabled={safePage === 1}
                     aria-label="Previous page"
                   >
@@ -607,7 +421,7 @@ export function IssueQueueCard({
                   <button
                     type="button"
                     className="pagination-btn"
-                    onClick={() => { onPageChange((p) => p + 1); }}
+                    onClick={() => { onPageChange(safePage + 1); }}
                     disabled={safePage >= maxPage}
                     aria-label="Next page"
                   >

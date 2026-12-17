@@ -27,7 +27,10 @@ interface DashboardHeroProps {
   manualRefreshBusy: boolean;
   showAllMetrics: boolean;
   onManualPull: () => void;
-  onResetFilters: () => void;
+  statusFilter: string;
+  loaded: number;
+  onFilter: (value: string) => void;
+  header: ReactNode;
   onOpenShortcuts: () => void;
   onToggleAllMetrics: () => void;
   aiStatusIndicator: ReactNode;
@@ -40,20 +43,25 @@ export function DashboardHero({
   manualRefreshBusy,
   showAllMetrics,
   onManualPull,
-  onResetFilters,
+  statusFilter, loaded, onFilter, header,
   onOpenShortcuts,
   onToggleAllMetrics,
   aiStatusIndicator,
 }: DashboardHeroProps) {
   const { t } = useI18n();
-  const progressPct = Math.min(
-    100,
-    Math.round((stats.totalVisible / Math.max(1, stats.total)) * 100),
-  );
+  const metrics = [
+    ["Open", t("metrics.openLabel"), stats.open],
+    ["@progress", "In progress", stats.inProgress],
+    ["Overdue", "Overdue", stats.overdue],
+    ["Blocked", t("metrics.blockedLabel"), stats.blocked],
+    ["@stale", "Stale · 3d+", stats.stale],
+    ["@completed", "Completed", stats.done],
+  ] as const;
 
   return (
-    <section className="card home-hero-support">
+    <section className="overview">
       <div className="hero-actions">
+        {header}
         {aiStatusIndicator}
         <span style={{ flex: "1" }} />
         <button
@@ -63,9 +71,6 @@ export function DashboardHero({
           disabled={manualRefreshBusy}
         >
           {manualRefreshBusy ? t("hero.refreshing") : t("hero.forceRefresh")}
-        </button>
-        <button className="secondary-button" type="button" onClick={onResetFilters}>
-          {t("hero.resetFilters")}
         </button>
         <button className="secondary-button" type="button" onClick={onOpenShortcuts}>
           {t("hero.shortcutsBtn")}
@@ -83,67 +88,26 @@ export function DashboardHero({
         </button>
       </div>
 
-      <section
-        id="metrics-grid"
-        className={`metrics-grid${loading ? " metrics-loading" : ""}${
-          showAllMetrics ? "" : " metrics-grid-compact"
-        }`}
-      >
-        <article className="card metric-card metric-primary">
-          <p className="metric-label">{t("metrics.visibleTotalLabel")}</p>
-          <p className="metric-value">
-            {stats.totalVisible} <span>/ {stats.total}</span>
-          </p>
-          <div className="progress-track">
-            <span className="progress-fill" style={{ width: `${progressPct}%` }} />
-          </div>
-          <div className="metric-signal-row">
-            <span>{t("metrics.dueTodayInfo", { count: stats.dueToday })}</span>
-            <span>{t("metrics.avgOpenAgeInfo", { days: stats.avgOpenAgeDays })}</span>
-          </div>
-        </article>
-        <article className="card metric-card metric-open">
-          <p className="metric-label">{t("metrics.openLabel")}</p>
-          <p className="metric-value">{stats.open}</p>
-          <p className="metric-foot">{t("metrics.inProgressFoot", { count: stats.inProgress })}</p>
-        </article>
-        <article className="card metric-card metric-risk">
-          <p className="metric-label">{t("metrics.riskBucketLabel")}</p>
-          <p className="metric-value">{stats.overdue}</p>
-          <p className="metric-foot">{t("metrics.riskFoot", { count: stats.dueSoon })}</p>
-        </article>
+      <div className="metric-strip" aria-busy={loading}>
+        {metrics.map(([key, label, count]) => (
+          <button type="button" key={key} data-metric={key} aria-pressed={statusFilter === key}
+            onClick={() => onFilter(statusFilter === key ? "" : key)}>
+            <span>{label}</span><strong>{count}</strong>
+          </button>
+        ))}
+      </div>
+      <div className="scope-line">
+        <span>Metrics cover {stats.totalVisible} issues before status filtering · {loaded} of {stats.total} loaded
+          {loaded < stats.total && " · Narrow search to include other matches"}</span>
         {showAllMetrics && (
-          <>
-            <article className="card metric-card metric-health">
-              <p className="metric-label">{t("metrics.deliveryHealthLabel")}</p>
-              <p className="metric-value">{stats.completion}%</p>
-              <p className="metric-foot">
-                {t("metrics.deliveryHealthFoot", {
-                  done: stats.done,
-                  ratio: stats.avgDoneRatio,
-                })}
-              </p>
-            </article>
-            <article className="card metric-card metric-blocked">
-              <p className="metric-label">{t("metrics.blockedLabel")}</p>
-              <p className="metric-value">{stats.blocked}</p>
-              <p className="metric-foot">{t("metrics.blockedFoot")}</p>
-            </article>
-            <article className="card metric-card metric-stale">
-              <p className="metric-label">{t("metrics.staleQueueLabel")}</p>
-              <p className="metric-value">{stats.stale}</p>
-              <p className="metric-foot">
-                {t("metrics.staleQueueFoot", { days: stats.avgOpenAgeDays })}
-              </p>
-            </article>
-            <article className="card metric-card metric-ai-insights">
-              <p className="metric-label">{t("metrics.aiInsightsLabel")}</p>
-              <p className="metric-value">{aiSummaryCount}</p>
-              <p className="metric-foot">{t("ai.insightsCount", { count: aiSummaryCount })}</p>
-            </article>
-          </>
+          <div id="metrics-grid">
+            <span>{t("metrics.dueTodayInfo", { count: stats.dueToday })} · Due soon {stats.dueSoon}</span>
+            <span>{t("metrics.avgOpenAgeInfo", { days: stats.avgOpenAgeDays })}</span>
+            <span>{stats.completion}% completed by status · {stats.avgDoneRatio}% average reported progress</span>
+            <a href="/ai-summaries">{t("metrics.aiInsightsLabel")} ({aiSummaryCount})</a>
+          </div>
         )}
-      </section>
+      </div>
     </section>
   );
 }

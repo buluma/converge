@@ -90,6 +90,15 @@ describe("IssueQueueRow", () => {
     expect(screen.getByRole("button", { name: /Open #42/ })).toBeInTheDocument();
   });
 
+  it("previews local tickets without enabling Redmine mutations", () => {
+    const onSelect = vi.fn();
+    renderRow({ issue: makeIssue({ redmineIssueId: null, localIssueNumber: 7, id: "local-key" }), onSelect });
+    fireEvent.click(screen.getByRole("button", { name: /Open L-7/ }));
+    expect(onSelect).toHaveBeenCalledWith("local-key");
+    expect(screen.getByRole("combobox")).toBeDisabled();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+  });
+
   it("calls onSelect when the row is clicked", () => {
     const { onSelect } = renderRow();
     fireEvent.click(screen.getByRole("button", { name: /Open #42/ }));
@@ -130,8 +139,9 @@ describe("IssueQueueRow", () => {
   it("filters statuses by allowedStatusIds when provided", () => {
     const { container } = renderRow({ allowedStatusIds: [3] });
     const select = container.querySelector("select.status-select") as HTMLSelectElement;
-    const options = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
+    const options = Array.from(select.querySelectorAll("option:not(:disabled)")).map((o) => o.textContent);
     expect(options).toEqual(["Done"]);
+    expect(select).toHaveDisplayValue("In Progress");
   });
 
   it("shows a blocked pill when the status counts as blocked even if it doesn't say 'blocked'", () => {

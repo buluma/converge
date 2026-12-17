@@ -43,7 +43,7 @@
       "teamOps": "Team Ops",
       "reporting": "Reporting",
       "integrations": "Integrations",
-      "system": "System",
+      "system": "Administration",
       "other": "Other",
       "activity": "Activity"
     },
@@ -357,11 +357,11 @@
     "sortPriority": "Priority",
     "sortDueDate": "Due Date",
     "search": "Search",
-    "searchPlaceholder": "Search messages...",
+    "searchPlaceholder": "Search issues…",
     "searchSource": "Search Source",
     "sourceLocal": "Local Cache",
     "sourceHybrid": "Hybrid (Redmine + Cache)",
-    "sourceFts": "Full-text Search (DB)",
+    "sourceFts": "Full-text lookup",
     "modeLocal": "Local cache",
     "modeFts": "Full-text Search",
     "modeHybrid": "Hybrid",
@@ -384,17 +384,17 @@
     "title": "Ops Alerts",
     "desc": "Highest risk issues based on overdue, blocked, and stale signals.",
     "noAlerts": "No active risk alerts.",
-    "itemCount": "{count} alert item(s)."
+    "itemCount": "Alerts · {count}"
   },
   "activityFeed": {
     "title": "Recent Activity Feed",
     "desc": "Last {count} events from updates, comments, and timelogs.",
-    "hiddenFeed": "Hidden feed. {count} event(s) available.",
+    "hiddenFeed": "Events · {count}",
     "loggedHours": "{hours}h logged {activityName}",
     "commented": "{author} commented"
   },
   "analytics": {
-    "title": "📊 Analytics Dashboard",
+    "title": "Analytics",
     "desc": "Issue trends and workload distribution"
   },
   "queue": {
@@ -577,7 +577,7 @@
     "errorFailed": "Failed to create issue"
   },
   "advancedFilters": {
-    "toggleBtn": "⚙️ Filters",
+    "toggleBtn": "Advanced filters",
     "statusLabel": "Status",
     "priorityLabel": "Priority",
     "flagsLabel": "Flags",
@@ -604,8 +604,8 @@
     "clearBtn": "Clear"
   },
   "export": {
-    "csvBtn": "📥 CSV",
-    "printBtn": "🖨️ Print",
+    "csvBtn": "CSV",
+    "printBtn": "Print",
     "reportTitle": "Issues Report",
     "generatedAt": "Generated: {date}",
     "printBtnAction": "Print",
@@ -628,6 +628,7 @@
       "View": "View"
     },
     "keys": {
+      "commands": "Open the command palette",
       "j_desc": "Move cursor down",
       "k_desc": "Move cursor up",
       "Enter_desc": "Open selected item",

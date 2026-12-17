@@ -113,6 +113,14 @@ export function useIssueFiltering({
   }, [advancedFilters, favoriteIssueIds, issues, selectedProject, showFavoritesOnly]);
 
   const visibleIssues = useMemo(() => {
+    if (statusFilter === "@progress") return baseFilteredIssues.filter(issue => isInProgressStatus(issue.statusName));
+    if (statusFilter === "@completed") return baseFilteredIssues.filter(issue => isDoneStatus(issue.statusName));
+    if (statusFilter === "@stale" || statusFilter === "@attention") {
+      return baseFilteredIssues.filter(issue => {
+        const stale = isOpenStatus(issue.statusName) && dayDiffFromNow(latestIssueActivityTimestamp(issue)) >= 3;
+        return stale || (statusFilter === "@attention" && (isBlockedStatus(issue.statusName) || issueUrgency(issue) === "overdue"));
+      });
+    }
     if (statusFilter === "Open") {
       return baseFilteredIssues.filter((issue) => isOpenStatus(issue.statusName));
     }

@@ -8,6 +8,8 @@ import "./styles/dashboard-detail.css";
 import "./styles/reports-ai.css";
 import "./styles/issue-ui.css";
 import "./styles/theme-dark.css";
+import "./styles/queue.css";
+import { prisma } from "@/src/lib/db";
 import { ErrorLoggerProvider } from "@/src/components/ErrorLoggerProvider";
 import { OfflineBanner } from "@/src/components/OfflineBanner";
 import { RedmineKeyBanner } from "@/src/components/RedmineKeyBanner";
@@ -66,7 +68,10 @@ export default async function RootLayout({
 }>) {
   const userId = await getSessionUserId();
   const isAuthenticated = !!userId;
-  const canViewOps = userId ? await hasPermission(userId, "ops:view") : false;
+  const [canViewOps, profile] = userId ? await Promise.all([
+    hasPermission(userId, "ops:view"),
+    prisma.user.findUnique({ where: { id: userId }, select: { displayName: true } }),
+  ]) : [false, null];
   // proxy.ts sets a fresh nonce per request (CON-92); Next.js nonces its own scripts, this one needs it passed.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
 
@@ -91,7 +96,7 @@ export default async function RootLayout({
                 <SyncQueueInitializer />
                 <ServiceWorkerRegistrar />
                 <OpsViewProvider canViewOps={canViewOps}>
-                  {isAuthenticated && <AppNav />}
+                  {isAuthenticated && <AppNav displayName={profile?.displayName} />}
                   {isAuthenticated && (
                     <div className="global-notif-shell">
                       <NotificationsPanel />

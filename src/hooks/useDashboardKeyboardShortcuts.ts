@@ -6,7 +6,8 @@ import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "r
 export interface UseDashboardKeyboardShortcutsParams {
   showShortcutHelp: boolean;
   setShowShortcutHelp: Dispatch<SetStateAction<boolean>>;
-  selectedIssueId: number | null;
+  selectedIssueId: number | string | null;
+  onOpenCommands: () => void;
   setSelectedIssueId: (id: number | null) => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
   resetFilters: () => void;
@@ -18,6 +19,7 @@ export interface UseDashboardKeyboardShortcutsParams {
 
 /** Global dashboard keyboard shortcuts: /, f, r, g, o, ?, a, Alt+1-4, Escape. */
 export function useDashboardKeyboardShortcuts({
+  onOpenCommands,
   showShortcutHelp,
   setShowShortcutHelp,
   selectedIssueId,
@@ -53,6 +55,12 @@ export function useDashboardKeyboardShortcuts({
         return;
       }
 
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        onOpenCommands();
+        return;
+      }
       if (inTypingField) {
         return;
       }
@@ -67,6 +75,7 @@ export function useDashboardKeyboardShortcuts({
         const el = document.getElementById(id);
         if (el) {
           event.preventDefault();
+          if (el instanceof HTMLDetailsElement) el.open = true;
           el.scrollIntoView({ behavior: "smooth", block: "start" });
         }
       };

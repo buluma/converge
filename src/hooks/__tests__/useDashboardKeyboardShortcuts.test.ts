@@ -19,6 +19,7 @@ function fireKey(key: string, opts: Partial<KeyboardEventInit> & { target?: Even
 
 function baseParams(overrides: Partial<Parameters<typeof useDashboardKeyboardShortcuts>[0]> = {}) {
   return {
+    onOpenCommands: vi.fn(),
     showShortcutHelp: false,
     setShowShortcutHelp: vi.fn(),
     selectedIssueId: null,
@@ -36,6 +37,14 @@ function baseParams(overrides: Partial<Parameters<typeof useDashboardKeyboardSho
 describe("useDashboardKeyboardShortcuts", () => {
   beforeEach(() => {
     router.push.mockClear();
+  });
+
+  it("opens commands with Ctrl or Cmd K", () => {
+    const params = baseParams();
+    renderHook(() => useDashboardKeyboardShortcuts(params));
+    fireKey("k", { ctrlKey: true });
+    fireKey("k", { metaKey: true });
+    expect(params.onOpenCommands).toHaveBeenCalledTimes(2);
   });
 
   it("Escape closes shortcut help first if it's open", () => {

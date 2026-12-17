@@ -148,3 +148,14 @@ it("follows a width saved in another tab", () => {
   expect(handle()).toHaveAttribute("aria-valuenow", "820");
   expect(screen.getByRole("dialog")).toHaveStyle({ width: "820px" });
 });
+
+it("keeps the current preview when a previous request resolves late", async () => {
+  const first = Promise.withResolvers<Response>();
+  vi.mocked(fetch).mockReturnValueOnce(first.promise).mockResolvedValueOnce(Response.json({}));
+  const view = render(<IssueQuickPeek {...props} />);
+  view.rerender(<IssueQuickPeek {...props} issueId="local-ticket" />);
+  await screen.findByText("Issue not found");
+  await act(async () => first.resolve(Response.json({ issue: { id: "earlier", redmineIssueId: 42, subject: "Earlier", journals: [], githubLinks: [] } })));
+  expect(screen.queryByText("#42")).toBeNull();
+  expect(screen.getByText("Issue not found")).toBeInTheDocument();
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type RefObject } from "react";
 import { useRouter } from "next/navigation";
 
 interface SearchResult {
@@ -30,10 +30,11 @@ interface SearchResponse {
 }
 
 interface FtsSearchProps {
+  inputRef?: RefObject<HTMLInputElement | null>;
   onSelect?: (result: SearchResult) => void;
 }
 
-export function FtsSearch({ onSelect }: FtsSearchProps) {
+export function FtsSearch({ onSelect, inputRef }: FtsSearchProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState<{ query: string; results: SearchResult[]; total: number } | null>(null);
@@ -89,6 +90,8 @@ export function FtsSearch({ onSelect }: FtsSearchProps) {
     <div className="fts-search">
       <div className="fts-search-input-wrap">
         <input
+          ref={inputRef}
+          aria-label="Full-text issue search"
           type="text"
           placeholder="Search issues..."
           value={query}
@@ -110,6 +113,9 @@ export function FtsSearch({ onSelect }: FtsSearchProps) {
               <li
                 key={result.id}
                 className="fts-search-result"
+                tabIndex={0}
+                role="button"
+                onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); handleSelect(result); } }}
                 onClick={() => handleSelect(result)}
               >
                 <div className="fts-result-main">

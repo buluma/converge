@@ -203,12 +203,15 @@ export function NotificationsPanel({ pollingInterval = 30000 }: NotificationsPan
       <button
         type="button"
         className="notif-trigger"
+        aria-label="Notifications" aria-expanded={isOpen}
         onClick={() => {
           setIsOpen(!isOpen);
           if (!isOpen) fetchNotifications();
         }}
       >
-        🔔
+        <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <path d="M5 10a7 7 0 0 1 14 0v4l2 4H3l2-4zM10 21h4" />
+        </svg>
         {unreadCount > 0 && <span className="notif-badge">{unreadCount}</span>}
       </button>
 

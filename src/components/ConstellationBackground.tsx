@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 import { useTheme } from "@/src/components/ThemeProvider";
 
 // Same technique as Odysseus's "Constellations" background
@@ -27,9 +28,10 @@ type Star = { x: number; y: number; vx: number; vy: number; r: number; phase: nu
 export function ConstellationBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { resolvedTheme } = useTheme();
+  const enabled = usePathname() !== "/" && resolvedTheme === "dark";
 
   useEffect(() => {
-    if (resolvedTheme !== "dark") return;
+    if (!enabled) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -116,9 +118,9 @@ export function ConstellationBackground() {
       window.removeEventListener("resize", onResize);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [resolvedTheme]);
+  }, [enabled]);
 
-  if (resolvedTheme !== "dark") return null;
+  if (!enabled) return null;
 
   return (
     <canvas

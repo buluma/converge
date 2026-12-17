@@ -104,14 +104,6 @@ function renderCard(overrides: Partial<Parameters<typeof IssueQueueCard>[0]> = {
     statusFilter: "",
     onStatusFilterChange: vi.fn(),
     onResetPage: vi.fn(),
-    filterPresets: [],
-    savingPreset: false,
-    presetNameInput: "",
-    onPresetNameInputChange: vi.fn(),
-    onStartSavingPreset: vi.fn(),
-    onCancelSavingPreset: vi.fn(),
-    onConfirmSavingPreset: vi.fn(),
-    onApplyPreset: vi.fn(),
     priorityFilter: "",
     onPriorityFilterChange: vi.fn(),
     search: "",
@@ -178,18 +170,11 @@ describe("IssueQueueCard", () => {
     expect(props.onClearBulkSelection).toHaveBeenCalledTimes(1);
   });
 
-  it("wires quick-filter buttons to onStatusFilterChange + onResetPage", () => {
+  it("filters to issues needing attention and resets pagination", () => {
     const props = renderCard();
-    fireEvent.click(screen.getByRole("button", { name: /Open/ }));
-    expect(props.onStatusFilterChange).toHaveBeenCalledWith("Open");
-    expect(props.onResetPage).toHaveBeenCalledTimes(1);
-  });
-
-  it("only shows the Overdue quick filter when there is overdue work", () => {
-    renderCard({ summary: { open: 0, inProgress: 0, blocked: 0, overdue: 0, stale: 0, dueToday: 0, totalVisible: 0 } });
-    expect(screen.queryByRole("button", { name: /Overdue/ })).toBeNull();
-    renderCard({ summary: { open: 0, inProgress: 0, blocked: 0, overdue: 3, stale: 0, dueToday: 0, totalVisible: 3 } });
-    expect(screen.getByRole("button", { name: /Overdue/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    expect(props.onStatusFilterChange).toHaveBeenCalledWith("@attention");
+    expect(props.onResetPage).toHaveBeenCalledOnce();
   });
 
   it("renders the table view by default with rows for each paged issue", () => {
@@ -241,16 +226,11 @@ describe("IssueQueueCard", () => {
     expect(screen.getByText(/queue\.emptyFiltered:/)).toBeInTheDocument();
   });
 
-  it("highlights the In Progress quick filter as active when selected", () => {
-    renderCard({ statusFilter: "In Progress" });
-    expect(screen.getByRole("button", { name: /In Progress/ })).toHaveClass("active");
-  });
-
-  it("highlights the Overdue quick filter as active when selected", () => {
-    renderCard({
-      statusFilter: "Overdue",
-      summary: { open: 0, inProgress: 0, blocked: 0, overdue: 3, stale: 0, dueToday: 0, totalVisible: 3 },
-    });
-    expect(screen.getByRole("button", { name: /Overdue/ })).toHaveClass("active");
+  it("indicates active queue views and switches density", () => {
+    renderCard({ assignedToMe: true, statusFilter: "@attention" });
+    expect(screen.getByRole("button", { name: "My work", pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Needs attention", pressed: true })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Row density"), { target: { value: "comfortable" } });
+    expect(screen.getByRole("article")).toHaveAttribute("data-density", "comfortable");
   });
 });
