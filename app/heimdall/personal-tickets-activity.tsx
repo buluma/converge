@@ -1,3 +1,4 @@
+import { toIssueView } from "@/src/lib/issue-shape";
 import { prisma } from "@/src/lib/db";
 import { getSessionUserId } from "@/src/lib/session";
 import { PersonalTicketsView } from "./personal-tickets-view";
@@ -27,16 +28,24 @@ export async function PersonalTicketsDashboard() {
   const userId = await getSessionUserId();
   if (!userId) return null;
 
+  const snapshot = await loadPersonalTickets(userId);
+  return <PersonalTicketsView {...snapshot} userId={userId} />;
+}
+
+async function loadPersonalTickets(userId: string) {
   const selectWithLocal = {
     id: true,
     localIssueNumber: true,
+    redmineIssueId: true,
+    description: true,
+    startDate: true,
+    estimatedHours: true,
+    authorName: true,
     subject: true,
     statusName: true,
-    statusId: true,
+    allowedStatusesJson: true,
     tracker: true,
     priority: true,
-    priorityId: true,
-    assignedToName: true,
     dueDate: true,
     doneRatio: true,
     createdAt: true,
@@ -48,12 +57,15 @@ export async function PersonalTicketsDashboard() {
       return await prisma.issue.findMany({
         where: { userId, source: "local" },
         orderBy: [{ createdAt: "desc" }],
-        select: selectWithLocal,
-        take: 100,
+        select: {
+          ...selectWithLocal,
+          personalPlan: true,
+          personalFiles: { select: { id: true, filename: true } },
+        },
       });
     } catch (error) {
       if (isDbStatementTimeout(error)) {
-        return [];
+        throw new Error("Loading personal tickets timed out");
       }
       if (!isLegacyPrismaIssueShapeError(error)) {
         throw error;
@@ -62,37 +74,26 @@ export async function PersonalTicketsDashboard() {
       const legacyIssues = await prisma.issue.findMany({
         where: { userId, redmineIssueId: null },
         orderBy: [{ createdAt: "desc" }],
-        select: {
-          id: true,
-          subject: true,
-          statusName: true,
-          statusId: true,
-          tracker: true,
-          priority: true,
-          priorityId: true,
-          assignedToName: true,
-          dueDate: true,
-          doneRatio: true,
-          createdAt: true,
-          updatedAt: true,
-        },
-        take: 100,
+        select: { ...selectWithLocal, localIssueNumber: false },
       });
 
       return legacyIssues.map((issue) => ({
         ...issue,
-        localIssueNumber: null as number | null,
+        localIssueNumber: null, personalPlan: null, personalFiles: [],
       }));
     }
   })();
 
   // Transform dates to ISO strings for client component
-  const transformedIssues = issues.map(i => ({
+  const transformedIssues = issues.map(({ personalPlan, allowedStatusesJson, ...i }) => ({
     ...i,
+    options: toIssueView({ allowedStatusesJson, childrenJson: null }).allowedStatuses.map(status => status.name),
+    plan: personalPlan ?? {},
+    startDate: i.startDate?.toISOString().slice(0, 10) ?? null,
     createdAt: i.createdAt.toISOString(),
     updatedAt: i.updatedAt.toISOString(),
-    dueDate: i.dueDate ? i.dueDate.toISOString() : null,
+    dueDate: i.dueDate?.toISOString().slice(0, 10) ?? null,
   }));
 
-  return <PersonalTicketsView issues={transformedIssues} />;
+  return { issues: transformedIssues, initialNow: Date.now() };
 }
