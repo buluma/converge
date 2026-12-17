@@ -319,6 +319,24 @@ export async function correlateWakaTime(
   const existingByKey = new Map(
     existingEntries.map((e) => [`${e.issueId}:${e.wakaTimeDate}`, e]),
   );
+  // A recurring ticket's link is deleted when its series rolls on to the
+  // next instance, so after that only the names stored on an entry say which
+  // project-day it holds. When WakaTime later reports that day under other
+  // names (a rename, a Wakapi cleanup or resync), none of them match, and the
+  // day falls through to the series' current link and is logged a second
+  // time on the next instance. The series still records the project its
+  // instances track, so that name owns every day logged on an instance too.
+  const loggedIssueIds = Array.from(new Set(existingEntries.map((e) => e.issueId)));
+  const loggedInstances = loggedIssueIds.length > 0
+    ? await prisma.recurringTicketInstance.findMany({
+        where: { issueId: { in: loggedIssueIds } },
+        select: { issueId: true, series: { select: { wakatimeProjectName: true } } },
+      })
+    : [];
+  const seriesProjectByIssueId = new Map<string, string>();
+  for (const instance of loggedInstances) {
+    if (instance.issueId) seriesProjectByIssueId.set(instance.issueId, instance.series.wakatimeProjectName);
+  }
   // Within each ownership tier, the earliest entry wins to keep reruns stable.
   const verifiedOwners = new Map<string, TicketMatch>();
   const legacyOwners = new Map<string, TicketMatch>();
@@ -340,6 +358,8 @@ export async function correlateWakaTime(
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   for (const e of byCreation) {
     if (!e.wakaTimeProject) continue;
+    const seriesProject = seriesProjectByIssueId.get(e.issueId);
+    if (seriesProject) claim(seriesProject, e, verifiedOwners);
     const names = parseProjectList(e.wakaTimeProject);
     if (names) {
       for (const name of names) claim(name, e, verifiedOwners);

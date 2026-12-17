@@ -31,6 +31,7 @@ vi.mock("@/src/lib/db", () => ({
     issue: { findMany: mockIssueFindMany, update: mockIssueUpdate },
     wakaTimeDailySummary: { findMany: mockWakaFindMany },
     timeEntry: { findMany: mockTimeEntryFindMany, create: mockTimeEntryCreate },
+    recurringTicketInstance: { findMany: vi.fn(async () => []) },
     $transaction: mockTransaction,
   },
 }));
