@@ -4,6 +4,8 @@ const mockJournalGroupBy = vi.fn().mockResolvedValue([]);
 const mockTimeEntryFindMany = vi.fn().mockResolvedValue([]);
 const mockTimeEntryGroupBy = vi.fn().mockResolvedValue([]);
 
+const mockTrackFailure = vi.fn();
+vi.mock("@/src/lib/telemetry", () => ({ trackFailure: mockTrackFailure }));
 vi.mock("@/src/lib/auth", () => ({
   requireCurrentUser: vi.fn().mockResolvedValue({ id: "user-1" }),
   requireRedmineClient: vi.fn().mockResolvedValue({ user: { id: "user-1" } }),
@@ -197,7 +199,11 @@ it("keeps overdue parents and due buckets aligned with open issues in the summar
 it("checks interactive window and activity limits without returning partial totals", async () => {
   const { GET } = await import("@/app/api/reports/route");
   const request = (to: string) => GET(new Request("http://localhost/api/reports?detail=1&from=2026-01-01&to=" + to));
-  expect((await request("2027-01-01")).status).toBe(400);
+  const invalid = await request("2027-01-01");
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toEqual({ error: "Choose an activity period of 365 days or fewer." });
+  // Expected rejections stay logs and metrics; error level would also file a Sentry issue for every bad filter.
+  expect(mockTrackFailure).toHaveBeenLastCalledWith(expect.objectContaining({ level: "warn", metricTags: { status_class: "4xx" } }));
   expect((await request("2026-12-31")).status).toBe(200);
   mockTimeEntryFindMany.mockResolvedValueOnce(Array(10001).fill({ spentOn: new Date() }));
   const response = await request("2026-01-01");
@@ -397,4 +403,31 @@ it("rounds daily hours after combining source groups on the same report date", a
   })));
   const res = await GET(new Request("http://localhost/api/reports?from=2026-03-08&to=2026-03-08"));
   expect((await res.json()).trends.timeDaySeries).toEqual([{ key: "2026-03-08", value: 0.1 }]);
+});
+
+it.each([
+  ["Invalid prisma.issue.findMany invocation: missing column", 500, "Unable to fetch report data"],
+  ["statement timeout on private query", 503, "Report request timed out. Please try again."],
+  ['Database error code: "57014"', 503, "Report request timed out. Please try again."],
+  ["P2024 connection pool details", 503, "Report request timed out. Please try again."],
+  ["Unauthorized", 401, "Unauthorized"],
+] as const)("handles %s and records the original failure", async (message, status, expected) => {
+  const { requireRedmineClient } = await import("@/src/lib/auth");
+  const { prisma } = await import("@/src/lib/db");
+  const { GET } = await import("@/app/api/reports/route");
+  const error = new Error(message);
+  if (status === 401) vi.mocked(requireRedmineClient).mockRejectedValueOnce(error);
+  else vi.mocked(prisma.issue.findMany).mockRejectedValueOnce(error);
+
+  const response = await GET(new Request("http://localhost/api/reports?detail=1"));
+
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({ error: expected });
+  expect(mockTrackFailure).toHaveBeenLastCalledWith({
+    event: "reports.fetch.failed",
+    error,
+    metricName: "reports_fetch_failed",
+    metricTags: { status_class: status === 401 ? "4xx" : "5xx" },
+    level: status === 401 ? "warn" : "error",
+  });
 });

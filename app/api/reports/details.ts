@@ -3,6 +3,8 @@ import { prisma } from "@/src/lib/db";
 import { reportDayDifference, reportEntryDay, reportIssueDates, reportPeriod } from "@/src/lib/report-date-window";
 import { isBlockedStatus, isDoneStatus, isInProgressStatus } from "@/src/lib/report-status";
 
+export class ReportRequestError extends Error {}
+
 const issueLimit = 10_000;
 const activityLimit = 10_000;
 const limitMessage = "More than 10,000 journal updates or time entries. Choose a shorter period or narrow the issue filters.";
@@ -62,7 +64,7 @@ export async function getReportDetails(
 ) {
   const { startKey, endKey, journalRange, timeWhere } = period;
   const length = reportDayDifference(endKey, startKey) + 1;
-  if (length > 365) throw new Error("Choose an activity period of 365 days or fewer.");
+  if (length > 365) throw new ReportRequestError("Choose an activity period of 365 days or fewer.");
   const previous = new Date(start);
   previous.setDate(previous.getDate() - length);
   const previousEnd = new Date(start.getTime() - 1);
@@ -76,7 +78,7 @@ export async function getReportDetails(
       updatedOnRemote: true, dueDate: true, doneRatio: true, estimatedHours: true, spentHours: true,
     },
   });
-  if (rows.length > issueLimit) throw new Error("More than 10,000 issues. Filter by project, assignee or issue number.");
+  if (rows.length > issueLimit) throw new ReportRequestError("More than 10,000 issues. Filter by project, assignee or issue number.");
   const names = new Map<string, string>();
   for (const { customFieldsJson } of rows) {
     if (!Array.isArray(customFieldsJson)) continue;

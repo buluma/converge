@@ -14,7 +14,8 @@ import {
 } from "@/src/lib/report-date-window";
 
 import { isDoneStatus, isBlockedStatus, isInProgressStatus } from "@/src/lib/report-status";
-import { getReportDetails, localLifetimeHours } from "@/app/api/reports/details";
+import { trackFailure } from "@/src/lib/telemetry";
+import { getReportDetails, localLifetimeHours, ReportRequestError } from "@/app/api/reports/details";
 
 function parseDays(value: string | null): number {
   const parsed = Number.parseInt(value ?? "30", 10);
@@ -54,6 +55,23 @@ function parseAssignees(value: string | null): string[] {
   );
 }
 
+function reportFailure(error: unknown, status: 400 | 401 | 500 | 503) {
+  trackFailure({
+    event: "reports.fetch.failed",
+    error,
+    metricName: "reports_fetch_failed",
+    metricTags: { status_class: status >= 500 ? "5xx" : "4xx" },
+    // Bad filters and expired sessions are expected; only server faults should open Sentry issues.
+    level: status >= 500 ? "error" : "warn",
+  });
+
+  let message = "Unable to fetch report data";
+  if (error instanceof ReportRequestError) message = error.message;
+  else if (status === 401) message = "Unauthorized";
+  else if (status === 503) message = "Report request timed out. Please try again.";
+  return Response.json({ error: message }, { status });
+}
+
 export async function GET(request: Request) {
   try {
     const { user } = await requireRedmineClient();
@@ -68,7 +86,7 @@ export async function GET(request: Request) {
     if (issueIdRaw && issueIdRaw.trim().length > 0) {
       const parsed = Number.parseInt(issueIdRaw.trim(), 10);
       if (!Number.isFinite(parsed) || parsed <= 0) {
-        return Response.json({ error: "Invalid issueId filter" }, { status: 400 });
+        return reportFailure(new ReportRequestError("Invalid issueId filter"), 400);
       }
       issueId = parsed;
     }
@@ -76,17 +94,17 @@ export async function GET(request: Request) {
     const fromDate = parseReportDateOnly(fromRaw);
     const toDate = parseReportDateOnly(toRaw);
     if ((fromRaw && !fromDate) || (toRaw && !toDate)) {
-      return Response.json({ error: "Invalid date filter. Expected YYYY-MM-DD." }, { status: 400 });
+      return reportFailure(new ReportRequestError("Invalid date filter. Expected YYYY-MM-DD."), 400);
     }
 
     const zone = personalTimeZoneSchema.safeParse(searchParams.get("timeZone") ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
-    if (!zone.success) return Response.json({ error: "Invalid time zone." }, { status: 400 });
+    if (!zone.success) return reportFailure(new ReportRequestError("Invalid time zone."), 400);
     const formatter = new Intl.DateTimeFormat("sv-SE", { timeZone: zone.data });
     const today = formatter.format(new Date());
     const { start: windowStart, end: windowEnd } = getEffectiveReportDateWindow(days, fromDate, toDate, parseReportDateOnly(today)!);
 
     if (windowStart.getTime() > windowEnd.getTime()) {
-      return Response.json({ error: "Invalid date range. 'from' must be before or equal to 'to'." }, { status: 400 });
+      return reportFailure(new ReportRequestError("Invalid date range. 'from' must be before or equal to 'to'."), 400);
     }
 
     const period = reportPeriod(windowStart, windowEnd, formatter);
@@ -440,9 +458,9 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unable to fetch report data";
+    if (error instanceof ReportRequestError) return reportFailure(error, 400);
+    const message = error instanceof Error ? error.message : "";
     const timeout = message.includes("statement timeout") || message.includes("code: \"57014\"") || message.includes("P2024");
-    const status = message === "Unauthorized" ? 401 : timeout ? 503 : 400;
-    return Response.json({ error: message }, { status });
+    return reportFailure(error, message === "Unauthorized" ? 401 : timeout ? 503 : 500);
   }
 }
