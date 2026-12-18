@@ -731,6 +731,8 @@
   top: 100%;
   right: 0;
   z-index: 100;
+  /* Opaque, or page content (e.g. chat answers) shows through the list. */
+  background: var(--surface-1);
   border: 1px solid var(--line);
   border-radius: 8px;
   width: clamp(320px, 36vw, 560px);
