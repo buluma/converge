@@ -15,6 +15,7 @@ function makeMessage(overrides: Partial<Parameters<typeof AiChatHistoryClient>[0
     role: "user",
     content: "hello",
     model: null,
+    provider: null,
     totalDuration: null,
     loadDuration: null,
     promptEvalCount: null,
@@ -80,5 +81,18 @@ describe("AiChatHistoryClient", () => {
     render(<AiChatHistoryClient messages={messages} />);
 
     expect(screen.getByText(/Grouped \(0\)/)).toBeInTheDocument();
+  });
+
+  it("shows the provider on assistant replies that recorded one", () => {
+    const messages = [
+      makeMessage({ id: "msg-ai", role: "assistant", model: "gpt-test-model", provider: "cliproxyapi" }),
+      makeMessage({ id: "msg-old", role: "assistant", model: "openai/gpt-oss-120b:free", provider: null }),
+    ];
+
+    const { container } = render(<AiChatHistoryClient messages={messages} />);
+    fireEvent.click(screen.getByText(/Flat/));
+
+    expect(screen.getByText("CLIProxyAPI")).toBeInTheDocument();
+    expect(container.querySelectorAll(".summary-provider")).toHaveLength(1);
   });
 });

@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useState, useMemo } from "react";
 import { useI18n } from "@/src/components/I18nProvider";
 import { issueDisplayId, issueRouteId } from "@/src/lib/issue-utils";
+import { formatProviderLabel } from "@/src/lib/llm-provider/labels";
 
 type AiChatMessageData = {
   id: string;
   role: string;
   content: string;
   model: string | null;
+  provider: string | null;
   totalDuration: bigint | string | null;
   loadDuration: bigint | string | null;
   promptEvalCount: number | null;
@@ -270,6 +272,9 @@ export function AiChatHistoryClient({ messages }: { messages: AiChatMessageData[
                                       {getProviderIcon(msg.model)} {msg.model}
                                     </span>
                                   )}
+                                  {msg.provider && (
+                                    <span className="summary-provider">{formatProviderLabel(msg.provider)}</span>
+                                  )}
                                   <span className="summary-date">
                                     {formatDate(new Date(msg.createdAt))}
                                   </span>
@@ -379,6 +384,9 @@ export function AiChatHistoryClient({ messages }: { messages: AiChatMessageData[
                         <span className="summary-model">
                           {getProviderIcon(msg.model)} {msg.model}
                         </span>
+                      )}
+                      {msg.provider && (
+                        <span className="summary-provider">{formatProviderLabel(msg.provider)}</span>
                       )}
                       <span className="summary-date">{formatDate(new Date(msg.createdAt))}</span>
                     </div>

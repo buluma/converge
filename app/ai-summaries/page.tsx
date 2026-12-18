@@ -7,6 +7,7 @@ import { AiSummariesHeader } from "./ai-summaries-header";
 import { AiSummariesEmpty } from "./ai-summaries-empty";
 import { AiChatMessagesEmpty } from "./ai-chat-messages-empty";
 import { StatCard } from "@/src/components/reports/charts";
+import { formatProviderLabel } from "@/src/lib/llm-provider/labels";
 
 export const runtime = "nodejs";
 
@@ -61,6 +62,13 @@ export default async function AiSummariesPage() {
   }).catch(() => []);
 
   const modelsUsed = new Map<string, { count: number; inputTokens: number; outputTokens: number }>();
+  // The same model id can be served by more than one provider (e.g. OpenRouter-style ids through Aperture).
+  const modelProviders = new Map<string, Set<string>>();
+  const addModelProvider = (model: string, provider: string | null) => {
+    const providers = modelProviders.get(model) ?? new Set<string>();
+    providers.add(formatProviderLabel(provider) ?? "Provider not recorded");
+    modelProviders.set(model, providers);
+  };
   const statusesMap = new Map<string, number>();
   const prioritiesMap = new Map<string, number>();
   const projectsMap = new Map<string, number>();
@@ -81,6 +89,7 @@ export default async function AiSummariesPage() {
       inputTokens: existing.inputTokens + (s.promptEvalCount ?? 0),
       outputTokens: existing.outputTokens + (s.evalCount ?? 0),
     });
+    addModelProvider(s.model, s.provider);
     statusesMap.set(s.issue.statusName, (statusesMap.get(s.issue.statusName) ?? 0) + 1);
     if (s.issue.projectName) {
       projectsMap.set(s.issue.projectName, (projectsMap.get(s.issue.projectName) ?? 0) + 1);
@@ -101,6 +110,7 @@ export default async function AiSummariesPage() {
         inputTokens: existing.inputTokens + (m.promptEvalCount ?? 0),
         outputTokens: existing.outputTokens + (m.evalCount ?? 0),
       });
+      addModelProvider(m.model, m.provider);
     }
     if (m.issue && m.issue.redmineIssueId) {
       chatIssues.set(m.issue.redmineIssueId as number, (chatIssues.get(m.issue.redmineIssueId as number) ?? 0) + 1);
@@ -253,6 +263,7 @@ export default async function AiSummariesPage() {
                       const maxTotal = Math.max(...Array.from(allModels.values()).map(d => d.summaries + d.chat));
                       const pct = maxTotal > 0 ? (total / maxTotal) * 100 : 0;
                       const totalTokens = data.inputTokens + data.outputTokens;
+                      const providers = [...(modelProviders.get(model) ?? [])].sort().join(", ");
                       return (
                         <div key={model} className="ai-model-row">
                           <div className="ai-model-name">
@@ -269,6 +280,7 @@ export default async function AiSummariesPage() {
                               />
                             </div>
                             <div className="ai-model-stats">
+                              {providers && <span className="ai-model-provider">{providers}</span>}
                               {data.summaries > 0 && <span>{data.summaries} sum</span>}
                               {data.chat > 0 && <span>{data.chat} chat</span>}
                               {totalTokens > 0 && <span className="ai-model-tokens">{totalTokens.toLocaleString()} tokens</span>}

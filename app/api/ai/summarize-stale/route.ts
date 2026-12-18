@@ -116,6 +116,7 @@ Description: ${issue.description?.substring(0, 500) || 'No description'}`;
                 issueId: issue.id,
                 summary,
                 model: result.model || 'unknown',
+                provider: result.provider,
                 confidence: 0.7,
                 generatedAt: new Date(),
               },
