@@ -25,6 +25,8 @@ export interface ToolDefinition {
 
 /** A tool call returned by the LLM. */
 export interface ToolCall {
+  /** Captured by the server at approval preview, independent of the reusable L-number. */
+  localIssueId?: string;
   id: string;
   name: string;
   arguments: Record<string, unknown>;

@@ -7,7 +7,7 @@ const mockPrisma: Record<string, Record<string, ReturnType<typeof vi.fn>>> = {
   user: { findUnique: vi.fn() },
   webLog: { create: vi.fn() },
   aiSummary: { findFirst: vi.fn(), upsert: vi.fn(), create: vi.fn(), update: vi.fn() },
-  aiChatMessage: { deleteMany: vi.fn(), create: vi.fn() },
+  aiChatMessage: { findFirst: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn(), create: vi.fn() },
   syncJob: { count: vi.fn() },
   mbuLog: { count: vi.fn() },
 };
@@ -25,7 +25,7 @@ vi.mock("@/src/lib/auth", () => ({
 }));
 
 vi.mock("@/src/lib/db", () => ({
-  prisma: mockPrisma,
+  prisma: { ...mockPrisma, $transaction: (write: (tx: unknown) => unknown) => write(mockPrisma) },
 }));
 
 vi.mock("@/src/lib/llm-provider", () => ({
@@ -74,6 +74,7 @@ const syncedIssue = {
 
 function mockLLMReply(provider: string, model = "gpt-test-model") {
   mockGetLLMProviderManager.mockReturnValue({
+    getProvider: () => provider,
     chat: vi.fn().mockResolvedValue({ content: "{}", model, provider, done: true, metrics: {} }),
   });
 }
@@ -491,9 +492,8 @@ describe("general chat route", () => {
 
   it("stores the provider on the assistant reply", async () => {
     mockRequireCurrentUser.mockResolvedValue({ id: "user_1" });
-    mockPrisma.issue.count.mockResolvedValue(0);
-    mockPrisma.syncJob.count.mockResolvedValue(0);
-    mockPrisma.mbuLog.count.mockResolvedValue(0);
+    mockPrisma.aiChatMessage.findFirst.mockResolvedValue({ id: "message" });
+    mockPrisma.aiChatMessage.create.mockImplementation(async ({ data }) => ({ id: "message", ...data }));
     mockLLMReply("cliproxyapi");
 
     const { POST } = await import("@/app/api/chat/route");

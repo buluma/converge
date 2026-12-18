@@ -111,6 +111,70 @@ describe('LLM Provider', () => {
     fetchMock.mockRestore();
   });
 
+  it('does not use Ollama after streaming text or when fallback is disabled', async () => {
+    envState.llmProvider = 'cliproxyapi';
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    try {
+      const provider = new LLMProviderManager();
+      await expect(provider.chat([], { stream: true })).rejects.toThrow('Incomplete chat stream');
+      await expect(provider.chat([], { allowFallback: false })).rejects.toThrow('503');
+      expect(mockOllamaChat).not.toHaveBeenCalled();
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('preserves parallel tool results for Anthropic and Ollama', async () => {
+    const messages = [
+      { role: 'assistant' as const, content: '', tool_calls: ['a', 'b'].map(id => ({
+        id, type: 'function' as const, function: { name: 'get_issue', arguments: JSON.stringify({ issue_id: id }) },
+      })) },
+      ...['a', 'b'].map(id => ({ role: 'tool' as const, tool_call_id: id, content: id })),
+    ];
+    envState.llmProvider = 'anthropic';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ content: [] }));
+    const tools = [{ type: 'function' as const, function: { name: 'get_issue', description: 'Get an issue',
+      parameters: { type: 'object' as const, properties: { issue_id: { type: 'string' as const, description: 'Issue' } }, required: ['issue_id'] } } }];
+    try {
+      await new LLMProviderManager().chat(messages, { tools });
+      const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
+      expect(body.messages).toMatchObject([
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'a' }, { type: 'tool_use', id: 'b' }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a' }, { type: 'tool_result', tool_use_id: 'b' }] },
+      ]);
+      envState.llmProvider = 'ollama';
+      await new LLMProviderManager().chat(messages);
+      expect(mockOllamaChat.mock.calls[0][0][0].tool_calls[0].function.arguments).toEqual({ issue_id: 'a' });
+      expect(mockOllamaChat.mock.calls[0][0][1]).toEqual({ role: 'tool', tool_name: 'get_issue', content: 'a' });
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('sends earlier Anthropic tool turns as text when the final round offers no tools', async () => {
+    envState.llmProvider = 'anthropic';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ content: [{ type: 'text', text: 'final' }] }));
+    try {
+      await new LLMProviderManager().chat([
+        { role: 'user', content: 'hours?' },
+        { role: 'assistant', content: 'Checking', tool_calls: [{ id: 'a', type: 'function', function: { name: 'get_time_summary', arguments: '{"start":"2026-12-01"}' } }] },
+        { role: 'tool', tool_call_id: 'a', content: '{"hours":3}' },
+      ]);
+      const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
+      expect(body.tools).toBeUndefined();
+      expect(JSON.stringify(body.messages)).not.toMatch(/tool_use|tool_result/);
+      expect(body.messages).toEqual([
+        { role: 'user', content: 'hours?' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Checking' }, { type: 'text', text: 'Called get_time_summary {"start":"2026-12-01"}' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Result of get_time_summary:\n{"hours":3}' }] },
+      ]);
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   describe('Provider Selection', () => {
     it('should use ollama when configured', async () => {
       manager = new LLMProviderManager();

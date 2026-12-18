@@ -52,6 +52,7 @@ export async function cliProxyAPIChat(messages: LLMChatMessage[], options: LLMCh
     temperature: options.temperature ?? 0.7,
     max_tokens: options.maxTokens ?? 4096,
   };
+  if (options.stream) body.stream_options = { include_usage: true };
   if (options.tools?.length) {
     body.tools = options.tools;
     body.tool_choice = "auto";
@@ -70,6 +71,7 @@ export async function cliProxyAPIChat(messages: LLMChatMessage[], options: LLMCh
     method: "POST",
     headers,
     body: JSON.stringify(body),
+    signal: options.signal,
   });
 
   if (!response.ok) {
@@ -78,7 +80,7 @@ export async function cliProxyAPIChat(messages: LLMChatMessage[], options: LLMCh
   }
 
   if (options.stream ?? false) {
-    return cliProxyAPIStreamResponse(response, model);
+    return cliProxyAPIStreamResponse(response, model, options.onDelta);
   }
 
   const data = await response.json();
@@ -105,48 +107,55 @@ export async function cliProxyAPIChat(messages: LLMChatMessage[], options: LLMCh
   };
 }
 
-async function cliProxyAPIStreamResponse(response: Response, model: string): Promise<LLMResponse> {
+export async function cliProxyAPIStreamResponse(response: Response, model: string, onDelta?: (text: string) => void): Promise<LLMResponse> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("No response body reader");
-
-  let fullContent = "";
-  let promptTokens = 0;
-  let completionTokens = 0;
-
+  const decoder = new TextDecoder();
+  const calls = new Map<number, { id: string; name: string; args: string }>();
+  let buffer = "";
+  let content = "";
+  let usage: LLMResponse["usage"];
+  let complete = false;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      const chunk = new TextDecoder().decode(value);
-      const lines = chunk.split("\n").filter(Boolean);
-
+    while (!complete) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split("\n");
+      buffer = done ? "" : lines.pop()!;
       for (const line of lines) {
-        if (line.startsWith("data: ")) {
-          const data = line.slice(6);
-          if (data === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(data);
-            fullContent += parsed.choices?.[0]?.delta?.content || "";
-            if (parsed.usage) {
-              promptTokens = parsed.usage.prompt_tokens || 0;
-              completionTokens = parsed.usage.completion_tokens || 0;
-            }
-          } catch {
-            // Skip invalid JSON
-          }
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") { complete = true; break; }
+        const frame = JSON.parse(data);
+        if (frame.error) throw new Error("Chat stream failed");
+        model = frame.model || model;
+        const delta = frame.choices?.[0]?.delta;
+        if (delta?.content) {
+          content += delta.content;
+          onDelta?.(delta.content);
+        }
+        for (const part of delta?.tool_calls ?? []) {
+          const call = calls.get(part.index) ?? { id: "", name: "", args: "" };
+          call.id ||= part.id;
+          call.name += part.function?.name ?? "";
+          call.args += part.function?.arguments ?? "";
+          calls.set(part.index, call);
+        }
+        if (frame.usage) {
+          usage = { promptTokens: frame.usage.prompt_tokens, completionTokens: frame.usage.completion_tokens,
+            totalTokens: frame.usage.total_tokens ?? frame.usage.prompt_tokens + frame.usage.completion_tokens };
         }
       }
+      if (done) break;
     }
   } finally {
+    await reader.cancel();
     reader.releaseLock();
   }
-
-  return {
-    content: fullContent,
-    model,
-    provider: "cliproxyapi",
-    done: true,
-    usage: { totalTokens: promptTokens + completionTokens, promptTokens, completionTokens },
-  };
+  if (!complete) throw new Error("Incomplete chat stream");
+  const toolCalls = Array.from(calls.values(), ({ id, name, args }) => {
+    if (!id || !name) throw new Error("Incomplete tool call");
+    return { id, name, arguments: JSON.parse(args) };
+  });
+  return { content, model, provider: "cliproxyapi", done: true, usage, toolCalls: toolCalls.length ? toolCalls : undefined };
 }

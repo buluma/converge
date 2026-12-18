@@ -113,6 +113,7 @@ export const env = {
   aiCategorizeEnabled: boolFromEnv("AI_CATEGORIZE_ENABLED", true),
   // LLM Provider Configuration
   llmProvider: oneOfFromEnv("LLM_PROVIDER", ["ollama", "openai", "anthropic", "openrouter", "aperture", "cliproxyapi"] as const, "ollama"),
+  chatOllamaFallback: boolFromEnv("CHAT_OLLAMA_FALLBACK", true),
   // OpenAI Configuration (alternative to Ollama)
   openaiApiKey: process.env.OPENAI_API_KEY,
   openaiChatModel: process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini",

@@ -2,17 +2,13 @@
 
 import { useI18n } from "@/src/components/I18nProvider";
 
-export function ChatHeader() {
+export function ChatHeader({ busy, onHistory, onReset }: { busy: boolean; onHistory: () => void; onReset: () => void }) {
   const { t } = useI18n();
   return (
-    <header className="card hero">
-      <div className="hero-top">
-        <div>
-          <p className="kicker">{t("chat.kicker")}</p>
-          <h1>{t("chat.title")}</h1>
-          <p className="muted">{t("chat.desc")}</p>
-        </div>
-      </div>
+    <header className="assistant-header">
+      <h1>{t("chat.title")}</h1>
+      <button disabled={busy} onClick={onHistory}>{t("chat.history")}</button>
+      <button disabled={busy} onClick={onReset}>＋ {t("chat.start")}</button>
     </header>
   );
 }

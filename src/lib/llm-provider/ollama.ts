@@ -1,5 +1,5 @@
 import { env } from "@/src/lib/env";
-import type { OllamaClient } from "@/src/lib/ollama";
+import type { OllamaHistoryMessage, OllamaClient } from "@/src/lib/ollama";
 import type { LLMChatMessage, LLMChatOptions, LLMResponse, LLMStatus } from "@/src/lib/llm-provider/types";
 
 export async function checkOllamaHealth(ollama: OllamaClient): Promise<LLMStatus> {
@@ -20,7 +20,18 @@ export async function ollamaChat(
   options: LLMChatOptions,
 ): Promise<LLMResponse> {
   // Ollama passes tools natively for compatible models (≥ 0.5)
-  const result = await ollama.chat(messages, {
+  const names = new Map<string, string>();
+  const history = messages.map((message): OllamaHistoryMessage => {
+    if (message.role === "tool") {
+      return { role: "tool", tool_name: names.get(message.tool_call_id), content: message.content };
+    }
+    const calls = message.tool_calls?.map(call => {
+      names.set(call.id, call.function.name);
+      return { function: { name: call.function.name, arguments: JSON.parse(call.function.arguments) } };
+    });
+    return { role: message.role, content: message.content, ...(calls ? { tool_calls: calls } : {}) };
+  });
+  const result = await ollama.chat(history, {
     stream: options.stream,
     temperature: options.temperature,
     maxTokens: options.maxTokens,

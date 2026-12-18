@@ -26,6 +26,7 @@ export async function handleGetIssue(
       throw new Error(`Local ticket L-${ref.n} not found`);
     }
     return {
+      localIssueId: localTicket.id,
       ref: `L-${ref.n}`,
       subject: localTicket.subject,
       status: localTicket.statusName,
@@ -33,6 +34,7 @@ export async function handleGetIssue(
       assignedTo: localTicket.assignedToName,
       dueDate: localTicket.dueDate?.toISOString().slice(0, 10) ?? null,
       doneRatio: localTicket.doneRatio,
+      estimatedHours: localTicket.estimatedHours,
       tracker: localTicket.tracker,
       project: localTicket.projectName,
       spentHours: localTicket.spentHours,
@@ -72,6 +74,7 @@ export async function handleGetIssue(
       assignedTo: local.assignedToName,
       dueDate: local.dueDate?.toISOString().slice(0, 10) ?? null,
       doneRatio: local.doneRatio,
+      estimatedHours: local.estimatedHours,
       tracker: local.tracker,
       project: local.projectName,
       description: local.description?.slice(0, 2000) ?? null,
@@ -101,6 +104,7 @@ export async function handleGetIssue(
     assignedTo: (issue.assigned_to as { name?: string })?.name ?? null,
     dueDate: issue.due_date ?? null,
     doneRatio: issue.done_ratio ?? null,
+    estimatedHours: issue.estimated_hours ?? null,
     tracker: (issue.tracker as { name?: string })?.name ?? null,
     project: (issue.project as { name?: string })?.name ?? null,
     description: typeof issue.description === 'string' ? issue.description.slice(0, 2000) : null,

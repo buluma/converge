@@ -35,8 +35,7 @@ The system works by syncing Redmine issues to a local database, providing fast l
 - **Webhook Subscriptions:** Configure webhooks that fire on ticket events (created, updated, status_changed, assigned, completed) with HMAC signature
   verification and delivery logging.
 - **External API:** REST API for n8n/Zapier integrations to search and fetch tickets, with API key authentication.
-- **AI Chat (Global):** Standalone chat interface at `/chat` for general AI assistance with access to system context (issues, sync jobs, errors) and
-  **Redmine action support** (tool-calling).
+- **Converge Assistant** at `/chat` supports saved conversations, issue and WakaTime lookups, permission-scoped Heimdall searches and confirmation before Redmine changes.
 - **Persistent Sidebar:** Collapsible sidebar navigation across all pages with sticky headers.
 - **Webhook Delivery Logs:** Admin UI to view webhook delivery history, retry failed deliveries, and inspect response bodies.
 - [x] **Analytics Reports:** Time-tracking export (CSV), burndown charts, custom report builder with persistence.

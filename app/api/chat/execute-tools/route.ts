@@ -1,165 +1,90 @@
-import { getLLMProviderManager } from '@/src/lib/llm-provider';
-import type { LLMChatMessage } from '@/src/lib/llm-provider';
-import { requireCurrentUser, requireRedmineClientForUser } from '@/src/lib/auth';
-import { jsonError } from '@/src/lib/http';
-import { logEvent } from '@/src/lib/log';
-import { trackFailure } from '@/src/lib/telemetry';
-import {
-  executeTool,
-  requiresConfirmation,
-  summarizeToolCall,
-} from '@/src/lib/ai-tools';
-import type { ToolCall, ToolResult } from '@/src/lib/ai-tools';
+import { actionDeadline } from "@/src/lib/assistant/deadline";
+import { requireCurrentUser, requireRedmineClientForUser } from "@/src/lib/auth";
+import { prisma } from "@/src/lib/db";
+import { jsonError } from "@/src/lib/http";
+import { executeTool, requiresConfirmation } from "@/src/lib/ai-tools";
+import { present, type Details } from "@/src/lib/assistant/history";
+import { parseIssueRef } from "@/src/lib/ai-tools/issue-ref";
+import { logEvent } from "@/src/lib/log";
+import { isRateLimited } from "@/src/lib/rate-limit";
+import { assistantDecisionSchema } from "@/src/lib/schemas";
+import { trackFailure, trackSuccess } from "@/src/lib/telemetry";
 
-export const runtime = 'nodejs';
+export const runtime = "nodejs";
 
-/**
- * POST /api/chat/execute-tools
- *
- * Receives user-confirmed tool calls together with the conversation context,
- * executes each tool against Redmine, feeds the results back to the LLM, and
- * returns a final natural-language summary response.
- */
+// Only the decision crosses the trust boundary. Never execute arguments from the browser.
 export async function POST(request: Request) {
+  const started = Date.now();
+  let decision: "confirm" | "cancel" | undefined;
+  const succeeded = (outcome: string) => trackSuccess({
+    event: "chat.actions.decide.succeeded", data: { decision, outcome }, metricName: "chat_actions_decide_succeeded",
+    metricTags: { decision, outcome }, durationMetricName: "chat_actions_decide_duration", durationMs: Date.now() - started,
+  });
   try {
     const user = await requireCurrentUser();
-    const body = await request.json();
-
-    const { toolCalls, conversationContext } = body as {
-      toolCalls: Array<{
-        id: string;
-        name: string;
-        arguments: Record<string, unknown>;
-      }>;
-      conversationContext: Array<{ role: string; content: string }>;
-    };
-
-    // ---------- Validate input ----------
-    if (!toolCalls || !Array.isArray(toolCalls) || toolCalls.length === 0) {
-      return jsonError('toolCalls array is required', 400);
+    if (isRateLimited({ key: "chat-decide:" + user.id, max: 20, windowMs: 60_000 }).limited) {
+      return jsonError("Too many requests. Please try again later.", 429);
     }
-    if (toolCalls.length > 5) {
-      return jsonError('Too many tool calls (max 5)', 400);
+    const parsed = assistantDecisionSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return jsonError("Expected a proposal ID and decision.", 400);
+    const { id } = parsed.data;
+    decision = parsed.data.decision;
+    const where = { id, userId: user.id, issueId: null, role: "assistant" };
+    const row = await prisma.aiChatMessage.findFirst({ where });
+    if (row && present(row).actionState !== "pending") {
+      return Response.json({ message: present(row) }, { status: 409 });
     }
-    if (!conversationContext || !Array.isArray(conversationContext)) {
-      return jsonError('conversationContext is required', 400);
+    const details = row?.chatDetails as Details | null;
+    const actions = details?.actions;
+    if (!row || !details || !actions?.length || actions.length > 3 || actions.some(a => !requiresConfirmation(a.name))) {
+      return jsonError("This proposal has expired or was already handled. Reload to check its status.", 409);
     }
-
-    // Verify all tool calls are for mutating tools (read-only are auto-executed)
-    for (const tc of toolCalls) {
-      if (!tc.id || !tc.name || !tc.arguments) {
-        return jsonError('Each toolCall must have id, name, and arguments', 400);
-      }
-      if (!requiresConfirmation(tc.name)) {
-        return jsonError(
-          `Tool "${tc.name}" is read-only and should not be sent to execute-tools`,
-          400,
-        );
-      }
+    if (decision === "confirm" && actions.some(a => parseIssueRef(a.arguments.issue_id).kind === "local" && !a.localIssueId)) {
+      return jsonError("This local proposal needs a fresh preview.", 409);
     }
-
-    // ---------- Get Redmine client ----------
-    let client;
-    try {
-      const conn = await requireRedmineClientForUser(user.id);
-      client = conn.client;
-    } catch {
-      return jsonError(
-        'Redmine account not connected. Please connect your account first.',
-        400,
-      );
+    const connection = decision === "confirm" ? await requireRedmineClientForUser(user.id).catch(() => null) : null;
+    if (decision === "confirm" && (!connection || connection.client.baseUrl !== details.server)) {
+      return jsonError("Reconnect the original Redmine account before confirming.", 409);
     }
-
-    // ---------- Execute each tool ----------
-    const results: ToolResult[] = [];
-    for (const tc of toolCalls) {
-      const call: ToolCall = {
-        id: tc.id,
-        name: tc.name,
-        arguments: tc.arguments,
-      };
-
-      logEvent(
-        'ai.tool.execute_confirmed',
-        { tool: tc.name, userId: user.id },
-        'info',
-      );
-
-      const result = await executeTool(call, client, user.id);
-      results.push(result);
-    }
-
-    // ---------- Feed results back to LLM for summary ----------
-    const toolResultsSummary = results
-      .map((r) => {
-        const summary = summarizeToolCall({
-          id: r.toolCallId,
-          name: r.name,
-          arguments: {},
-        });
-        if (r.success) {
-          return `✅ ${summary}\n   Result: ${JSON.stringify(r.result)}`;
-        }
-        return `❌ ${summary}\n   Error: ${r.error}`;
-      })
-      .join('\n\n');
-
-    const followUpMessages: LLMChatMessage[] = [
-      ...conversationContext.map((m) => ({
-        role: m.role as 'system' | 'user' | 'assistant',
-        content: m.content,
-      })),
-      {
-        role: 'system',
-        content: `The user confirmed the following tool actions and they have been executed:\n\n${toolResultsSummary}\n\nPlease provide a brief, friendly summary of what was done. If any action failed, explain the error and suggest a fix.`,
-      },
-    ];
-
-    const manager = getLLMProviderManager();
-    let finalResponse;
-
-    try {
-      finalResponse = await manager.chat(followUpMessages, { stream: false });
-    } catch {
-      // If LLM fails, fall back to a structured summary
-      const fallbackContent = results
-        .map((r) =>
-          r.success
-            ? `✅ **${r.name}** completed successfully.`
-            : `❌ **${r.name}** failed: ${r.error}`,
-        )
-        .join('\n');
-
-      return Response.json({
-        message: {
-          role: 'assistant',
-          content: fallbackContent,
-        },
-        executedTools: results.map((r) => ({
-          name: r.name,
-          success: r.success,
-          error: r.error ?? null,
-        })),
-      });
-    }
-
-    return Response.json({
-      message: {
-        role: 'assistant',
-        content: finalResponse.content,
-        model: finalResponse.model,
-      },
-      executedTools: results.map((r) => ({
-        name: r.name,
-        success: r.success,
-        error: r.error ?? null,
-      })),
+    // Atomic claim before any external side effect. An interrupted execution must never be replayed.
+    const actionState = connection ? "executing" : "cancelled";
+    const claim = await prisma.aiChatMessage.updateMany({
+      where: { ...where, actionState: "pending", expiresAt: { gt: new Date() } },
+      // After a crash the deadline marks an uncertain outcome, never permission to retry.
+      data: { actionState, expiresAt: connection ? actionDeadline() : null },
     });
-  } catch (error) {
-    if (error instanceof Error && error.message === 'Unauthorized') {
-      return jsonError('Unauthorized', 401);
+    if (!claim.count) {
+      const current = await prisma.aiChatMessage.findFirst({ where });
+      return current ? Response.json({ message: present(current) }, { status: 409 })
+        : jsonError("Proposal no longer available.", 409);
     }
-    trackFailure({ event: 'chat.execute_tools.failed', error, metricName: 'chat_execute_tools_failed' });
-    return jsonError('Failed to execute tool calls', 500);
+    if (!connection) {
+      succeeded(actionState);
+      return Response.json({ message: present({ ...row, actionState }) });
+    }
+
+    const outcomes = [];
+    for (const action of actions) {
+      logEvent("ai.tool.execute_confirmed", { tool: action.name, userId: user.id }, "info");
+      const result = await executeTool(action, connection.client, user.id);
+      const error = result.success ? undefined : result.error?.startsWith("Insufficient role")
+        ? "Permission denied" : "Could not verify the change. Check the ticket before trying again.";
+      outcomes.push({ id: action.id, ticket: action.ticket?.label, name: action.name, success: result.success, error });
+    }
+    const completed = outcomes.filter(r => r.success).length;
+    const state = completed === outcomes.length ? "succeeded" : completed ? "partial" : "failed";
+    const saved = await prisma.aiChatMessage.update({
+      where: { id: row.id }, data: {
+        actionState: state, expiresAt: null, content: completed + " of " + outcomes.length + " changes completed.",
+        chatDetails: JSON.parse(JSON.stringify({ ...details, activity: [...(details.activity ?? []), ...outcomes] })),
+      },
+    });
+    succeeded(state);
+    return Response.json({ message: present(saved) });
+  } catch (error) {
+    if (error instanceof Error && error.message === "Unauthorized") return jsonError("Unauthorized", 401);
+    trackFailure({ event: "chat.actions.decide.failed", error, data: { decision }, metricName: "chat_actions_decide_failed",
+      metricTags: { decision }, durationMetricName: "chat_actions_decide_duration", durationMs: Date.now() - started });
+    return jsonError("Could not verify the outcome. Check the ticket before trying again.", 500);
   }
 }
