@@ -197,7 +197,7 @@ export function FtsSearch({ onSelect, inputRef }: FtsSearchProps) {
         }
         .fts-search-badge {
           background: var(--accent);
-          color: white;
+          color: var(--on-accent, #fff);
           padding: 2px 8px;
           border-radius: 10px;
           font-size: 10px;

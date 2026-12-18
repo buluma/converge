@@ -247,7 +247,7 @@ export function FilterPresetsModal({
           
           .btn-primary {
             background: var(--accent);
-            color: white;
+            color: var(--on-accent, #fff);
             border: none;
             padding: 0.5rem 1rem;
             border-radius: 8px;

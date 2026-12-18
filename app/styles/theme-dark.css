@@ -35,14 +35,7 @@
   --border-color: var(--line);
   --accent-light: var(--accent-soft);
   --error: var(--danger);
-  /* Liquid-glass tokens for the card family below: translucent + blurred
-     rather than fully transparent, so the constellation shows through while
-     text stays readable without a hard-edged card. */
-  /* --card and --bg are both near-black, so even at 55% mix the pixel
-     barely shifts — the glass effect read as invisible in practice.
-     Dropped further so the card reads as translucent by contrast with its
-     neighbors, not dependent on something detailed (like the constellation)
-     happening to sit behind it. */
+  /* The quick-peek panel uses glass over the opaque dashboard cards. */
   --glass-bg: color-mix(in srgb, var(--card) 32%, transparent);
   --glass-blur: 16px;
 }
@@ -391,12 +384,6 @@
 [data-theme="dark"] .stacked-bar-label,
 [data-theme="dark"] .stacked-bar-total {
   color: var(--ink-soft);
-}
-
-[data-theme="dark"] .auto-refresh-toggle.active {
-  background: var(--accent-soft) !important;
-  border-color: var(--accent) !important;
-  color: var(--accent-strong) !important;
 }
 
 [data-theme="dark"] .refresh-timer,

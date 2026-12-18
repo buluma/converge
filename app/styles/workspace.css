@@ -27,7 +27,7 @@
   border: 0;
   box-shadow: none;
 }
-.dashboard .hero:not(.issue-hero) .hero-actions :is(button, .secondary-button),
+.dashboard :where(.hero:not(.issue-hero)) .hero-actions :is(button, .secondary-button):where(:not(.primary-button)),
 .dashboard .window-btn {
   min-height: 2.1rem;
   padding: .4rem .65rem;
@@ -38,7 +38,7 @@
   border-radius: 6px;
   background: var(--surface-2);
 }
-.dashboard .hero:not(.issue-hero) .hero-actions .active,
+.dashboard .hero-actions .auto-refresh-toggle.active,
 .dashboard .window-btn.active,
 .dashboard .view-toggle-btn.active,
 .dashboard .filter-toggle.active {
@@ -46,10 +46,20 @@
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+.dashboard .hero-actions .refresh-button:is(.loading, :hover:not(:disabled)) {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+}
 .dashboard .hero .hero-actions .auto-refresh-toggle.active .toggle-indicator { background: var(--accent); box-shadow: none; }
-.dashboard :is(.hero-actions, .window-toggle) :is(button, a):hover { border-color: var(--accent); }
+.dashboard :is(.hero-actions, .window-toggle) :is(button, a):hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.dashboard :is(button.secondary-button, .window-btn, .filter-toggle, .view-toggle-btn, .auto-refresh-toggle):hover:not(:disabled),
+.dashboard .hero-actions a.secondary-button:hover {
+  background: var(--surface-3);
+}
 
-[data-theme="dark"] .dashboard :is(.card, .stat-card, .health-card, .report-panel):not(.hero) {
+[data-theme="dark"] .dashboard :is(.card, .stat-card:where(:not(.open, .closed)), .health-card, .report-panel):not(.hero) {
   background-color: var(--card);
 }
 .dashboard button.secondary-button {
@@ -74,6 +84,7 @@
     background-position: right calc(var(--select-inset) + .35em) center, right var(--select-inset) center;
     background-repeat: no-repeat;
   }
+  .app-nav select.theme-toggle-select-input:not([multiple]):not([size]) { --select-inset: 0px; }
   .queue-dashboard :is(.status-cell, .pagination-bar, .pt-pages, .pt-results) select:not([multiple]):not([size]) {
     --select-inset: .5rem;
   }

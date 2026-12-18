@@ -817,19 +817,9 @@ export function SlackMessagesClient({
           transition: all 0.15s ease;
         }
 
-        .refresh-button:hover:not(:disabled) {
-          background: var(--accent, #e63946);
-          color: white;
-        }
-
         .refresh-button:disabled {
           opacity: 0.6;
           cursor: not-allowed;
-        }
-
-        .refresh-button.loading {
-          background: var(--accent, #e63946);
-          color: white;
         }
 
         .refresh-button.loading svg {

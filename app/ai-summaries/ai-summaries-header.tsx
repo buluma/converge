@@ -153,19 +153,9 @@ export function AiSummariesHeader({
           transition: all 0.15s ease;
         }
 
-        .refresh-button:hover:not(:disabled) {
-          background: var(--accent);
-          color: white;
-        }
-
         .refresh-button:disabled {
           opacity: 0.6;
           cursor: not-allowed;
-        }
-
-        .refresh-button.loading {
-          background: var(--accent);
-          color: white;
         }
       `}</style>
     </header>

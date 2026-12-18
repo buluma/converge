@@ -61,14 +61,13 @@ export function RefreshButton() {
   return (
     <div>
       <button
+        className={busy ? "refresh-button loading" : "refresh-button"}
         onClick={handleRefresh}
         disabled={busy}
         style={{
           padding: "0.45rem 1rem",
           border: "1px solid var(--accent, #e63946)",
           borderRadius: "6px",
-          background: busy ? "var(--accent, #e63946)" : "transparent",
-          color: busy ? "#fff" : "var(--accent, #e63946)",
           cursor: busy ? "not-allowed" : "pointer",
           fontSize: "0.85rem",
           fontWeight: 500,
