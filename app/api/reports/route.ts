@@ -1,4 +1,4 @@
-import { Prisma } from "@/src/generated/prisma/client";
+import type { Prisma } from "@/src/generated/prisma/client";
 import { prisma } from "@/src/lib/db";
 import { requireRedmineClient } from "@/src/lib/auth";
 import {
@@ -10,24 +10,8 @@ import {
   startOfReportDay,
 } from "@/src/lib/report-date-window";
 
-function normalizeStatus(status: string): string {
-  return status.trim().toLowerCase();
-}
-
-function isDoneStatus(status: string): boolean {
-  const s = normalizeStatus(status);
-  return s.includes("closed") || s.includes("resolved") || s.includes("success") || s.includes("done");
-}
-
-function isBlockedStatus(status: string): boolean {
-  const s = normalizeStatus(status);
-  return s.includes("blocked") || s.includes("hold") || s.includes("pause") || s.includes("waiting");
-}
-
-function isInProgressStatus(status: string): boolean {
-  const s = normalizeStatus(status);
-  return s.includes("progress") || s.includes("review") || s.includes("testing") || s.includes("redev");
-}
+import { isDoneStatus, isBlockedStatus, isInProgressStatus } from "@/src/lib/report-status";
+import { getReportDetails } from "./details";
 
 function parseDays(value: string | null): number {
   const parsed = Number.parseInt(value ?? "30", 10);
@@ -104,10 +88,15 @@ export async function GET(request: Request) {
       return Response.json({ error: "Invalid date range. 'from' must be before or equal to 'to'." }, { status: 400 });
     }
 
+    const detail = searchParams.get("detail") === "1";
+    const project = searchParams.get("project")?.trim();
     const issueWhere: Prisma.IssueWhereInput = {
       userId: user.id,
       ...(issueId ? { redmineIssueId: issueId } : {}),
-      ...(fromDate || toDate
+      ...(project === "No project"
+        ? { AND: [{ OR: [{ projectName: null }, { projectName: "" }, { projectName: project }] }] }
+        : project ? { projectName: project } : {}),
+      ...(!detail && (fromDate || toDate)
         ? {
             updatedOnRemote: {
               ...(fromDate ? { gte: startOfReportDay(fromDate) } : {}),
@@ -135,6 +124,11 @@ export async function GET(request: Request) {
       });
     }
 
+    // The interactive report compares activity for the same current issue cohort.
+    if (detail) {
+      return Response.json(await getReportDetails(user.id, issueWhere, windowStart, windowEnd));
+    }
+
     // Time entries store calendar dates at UTC midnight.
     const timeEntryWhere: Prisma.TimeEntryWhereInput = {
       issue: issueWhere,
@@ -154,31 +148,31 @@ export async function GET(request: Request) {
     const priorityDist = await prisma.issue.groupBy({
       by: ["priority"],
       where: issueWhere,
-      _count: { priority: true },
+      _count: { id: true },
       orderBy: { _count: { priority: "desc" } },
     });
     const trackerDist = await prisma.issue.groupBy({
       by: ["tracker"],
       where: issueWhere,
-      _count: { tracker: true },
+      _count: { id: true },
       orderBy: { _count: { tracker: "desc" } },
     });
     const categoryDist = await prisma.issue.groupBy({
       by: ["categoryName"],
       where: issueWhere,
-      _count: { categoryName: true },
+      _count: { id: true },
       orderBy: { _count: { categoryName: "desc" } },
     });
     const projectDist = await prisma.issue.groupBy({
       by: ["projectName"],
       where: issueWhere,
-      _count: { projectName: true },
+      _count: { id: true },
       orderBy: { _count: { projectName: "desc" } },
     });
     const assigneeDist = await prisma.issue.groupBy({
       by: ["assignedToName"],
       where: issueWhere,
-      _count: { assignedToName: true },
+      _count: { id: true },
       orderBy: { _count: { assignedToName: "desc" } },
     });
     const totalIssues = await prisma.issue.count({ where: issueWhere });
@@ -187,14 +181,6 @@ export async function GET(request: Request) {
         ...issueWhere,
         dueDate: { not: null },
       },
-    });
-    const overdueByParent = await prisma.issue.findMany({
-      where: {
-        ...issueWhere,
-        dueDate: { lte: new Date() },
-        statusName: { notIn: ["Closed", "Resolved", "Success"] },
-      },
-      select: { parentIssueLabel: true },
     });
     const journalsByDay = await prisma.issueJournal.groupBy({
       by: ["createdOnRemote"],
@@ -267,6 +253,7 @@ export async function GET(request: Request) {
       where: issueWhere,
       select: {
         statusName: true,
+        parentIssueLabel: true,
         dueDate: true,
         updatedOnRemote: true,
         doneRatio: true,
@@ -276,33 +263,7 @@ export async function GET(request: Request) {
       },
     });
 
-    // Build parent label map
-    const parentLabels = new Map<number, string>();
-    if (overdueByParent.length > 0) {
-      const parentIds = overdueByParent
-        .map(i => i.parentIssueLabel)
-        .filter((l): l is string => l != null && typeof l === "string")
-        .map(l => parseInt(l.replace("#", ""), 10))
-        .filter(n => !isNaN(n));
-
-      if (parentIds.length > 0) {
-        const parents = await prisma.issue.findMany({
-          where: { redmineIssueId: { in: parentIds } },
-          select: { redmineIssueId: true, subject: true },
-        });
-        for (const p of parents) {
-          if (p.redmineIssueId) {
-            parentLabels.set(p.redmineIssueId, p.subject);
-          }
-        }
-      }
-    }
-
     const overdueByParentMap = new Map<string, number>();
-    for (const issue of overdueByParent) {
-      const label = issue.parentIssueLabel || "No parent";
-      overdueByParentMap.set(label, (overdueByParentMap.get(label) ?? 0) + 1);
-    }
 
     // Helper: group by day
     const journalDayEntries = journalsByDay.map(j => ({
@@ -334,6 +295,7 @@ export async function GET(request: Request) {
     ]);
 
     const progressBuckets = new Map<string, number>([
+      ["Not recorded", 0],
       ["0%", 0],
       ["1-39%", 0],
       ["40-79%", 0],
@@ -359,17 +321,19 @@ export async function GET(request: Request) {
       const done = isDoneStatus(issue.statusName);
       const blocked = isBlockedStatus(issue.statusName);
       const inProgress = isInProgressStatus(issue.statusName);
-      const doneRatio = issue.doneRatio ?? 0;
+      const doneRatio = issue.doneRatio;
 
       if (done) closedIssues += 1;
       else openIssues += 1;
 
-      if (doneRatio === 0) progressBuckets.set("0%", (progressBuckets.get("0%") ?? 0) + 1);
+      if (doneRatio == null) progressBuckets.set("Not recorded", (progressBuckets.get("Not recorded") ?? 0) + 1);
+      else if (doneRatio === 0) progressBuckets.set("0%", (progressBuckets.get("0%") ?? 0) + 1);
       else if (doneRatio < 40) progressBuckets.set("1-39%", (progressBuckets.get("1-39%") ?? 0) + 1);
       else if (doneRatio < 80) progressBuckets.set("40-79%", (progressBuckets.get("40-79%") ?? 0) + 1);
       else if (doneRatio < 100) progressBuckets.set("80-99%", (progressBuckets.get("80-99%") ?? 0) + 1);
       else progressBuckets.set("100%", (progressBuckets.get("100%") ?? 0) + 1);
 
+      if (done) continue;
       if (!issue.dueDate) {
         dueBuckets.set("No due date", (dueBuckets.get("No due date") ?? 0) + 1);
       } else {
@@ -388,37 +352,41 @@ export async function GET(request: Request) {
       else if (staleDays <= 90) agingBuckets.set("Activity 31-90d", (agingBuckets.get("Activity 31-90d") ?? 0) + 1);
       else agingBuckets.set("Activity > 90d", (agingBuckets.get("Activity > 90d") ?? 0) + 1);
 
-      if (!done) {
-        if (blocked) blockedOpenIssues += 1;
-        if (inProgress) inProgressOpenIssues += 1;
-        if (!issue.assignedToName || issue.assignedToName.trim().length === 0 || issue.assignedToName === "Nobody") {
-          unassignedOpenIssues += 1;
-        }
-        if (issue.dueDate && issue.dueDate < dayStart) overdueOpenIssues += 1;
-        if (staleDays >= 7) staleOpenIssues7d += 1;
-        if (staleDays >= 30) staleOpenIssues30d += 1;
+      if (blocked) blockedOpenIssues += 1;
+      if (inProgress) inProgressOpenIssues += 1;
+      if (!issue.assignedToName || issue.assignedToName.trim().length === 0 || issue.assignedToName === "Nobody") {
+        unassignedOpenIssues += 1;
+      }
+      if (issue.dueDate && issue.dueDate < dayStart) {
+        overdueOpenIssues += 1;
+        const label = issue.parentIssueLabel || "No parent";
+        overdueByParentMap.set(label, (overdueByParentMap.get(label) ?? 0) + 1);
+      }
+      if (staleDays >= 7) staleOpenIssues7d += 1;
+      if (staleDays >= 30) staleOpenIssues30d += 1;
 
+      if (doneRatio != null) {
         doneRatioSumOpen += doneRatio;
         openWithDoneRatio += 1;
+      }
 
-        if ((issue.estimatedHours ?? 0) > 0) estimatedOpenIssues += 1;
-        if ((issue.spentHours ?? 0) > 0) spentOpenIssues += 1;
-        if ((issue.estimatedHours ?? 0) > 0 && (issue.spentHours ?? 0) > (issue.estimatedHours ?? 0)) {
-          overspentOpenIssues += 1;
-        }
+      if ((issue.estimatedHours ?? 0) > 0) estimatedOpenIssues += 1;
+      if ((issue.spentHours ?? 0) > 0) spentOpenIssues += 1;
+      if ((issue.estimatedHours ?? 0) > 0 && (issue.spentHours ?? 0) > (issue.estimatedHours ?? 0)) {
+        overspentOpenIssues += 1;
       }
     }
 
     return Response.json({
       aggregates: {
         byStatus: statusDist.map(s => ({ name: s.statusName, count: s._count.statusName })),
-        byPriority: priorityDist.map(p => ({ name: p.priority || "Unset", count: p._count.priority })),
-        byTracker: trackerDist.map(t => ({ name: t.tracker || "Unknown", count: t._count.tracker })),
+        byPriority: priorityDist.map(p => ({ name: p.priority || "Unset", count: p._count.id })),
+        byTracker: trackerDist.map(t => ({ name: t.tracker || "Unknown", count: t._count.id })),
         byCategory: categoryDist
           .slice(0, 10)
-          .map(c => ({ name: c.categoryName || "Uncategorized", count: c._count.categoryName })),
-        byProject: projectDist.slice(0, 10).map(p => ({ name: p.projectName || "Unknown", count: p._count.projectName })),
-        byAssignee: assigneeDist.slice(0, 10).map(a => ({ name: a.assignedToName || "Unassigned", count: a._count.assignedToName })),
+          .map(c => ({ name: c.categoryName || "Uncategorized", count: c._count.id })),
+        byProject: projectDist.slice(0, 10).map(p => ({ name: p.projectName || "Unknown", count: p._count.id })),
+        byAssignee: assigneeDist.slice(0, 10).map(a => ({ name: a.assignedToName || "Unassigned", count: a._count.id })),
       },
       stats: {
         totalIssues,

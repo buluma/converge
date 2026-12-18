@@ -1,91 +1,16 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { AreaChart, DonutChart, BarChartEnhanced, StatCard, ProgressRing } from "@/src/components/reports/charts";
-import {
-  formatReportDateOnly,
-  getEffectiveReportDateWindow,
-  parseReportDateOnly,
-} from "@/src/lib/report-date-window";
+import { useEffect, useState, type FormEvent } from "react";
+import type { ReportData } from "@/app/api/reports/details";
+import { ActivityFeed, IssueQueue, type Selection, type SelectIssues } from "@/src/components/reports/IssueQueue";
+import { BacklogHistory, Bars, DailyChart, hours, IssueBars, TimeBars } from "@/src/components/reports/Breakdowns";
+import "./reports.css";
 
-type TrendPoint = { key: string; value: number };
-type NamedCount = { name: string; count: number };
-type HoursMetric = { name: string; hours: number; count: number };
-type OverdueParent = { label: string; count: number };
-type RecentJournal = {
-  id: string;
-  issueId: number;
-  issueSubject: string;
-  author: string | null;
-  notes: string | null;
-  createdOnRemote: string;
-};
-type RecentTimeEntry = {
-  id: string;
-  issueId: number;
-  issueSubject: string;
-  hours: number;
-  activityName: string | null;
-  authorName: string | null;
-  spentOn: string;
-};
-type ReportData = {
-  aggregates: {
-    byStatus: NamedCount[];
-    byPriority: NamedCount[];
-    byTracker: NamedCount[];
-    byCategory: NamedCount[];
-    byProject: NamedCount[];
-    byAssignee: NamedCount[];
-  };
-  stats: {
-    totalIssues: number;
-    totalWithDueDate: number;
-    overdueParents: OverdueParent[];
-    totalTimeHours: number;
-    totalTimelogs: number;
-    openIssues: number;
-    closedIssues: number;
-    blockedOpenIssues: number;
-    inProgressOpenIssues: number;
-    overdueOpenIssues: number;
-    unassignedOpenIssues: number;
-    staleOpenIssues7d: number;
-    staleOpenIssues30d: number;
-    avgDoneRatioOpen: number;
-    estimatedOpenIssues: number;
-    spentOpenIssues: number;
-    overspentOpenIssues: number;
-  };
-  trends: {
-    journalDaySeries: TrendPoint[];
-    timeDaySeries: TrendPoint[];
-    byActivity: HoursMetric[];
-    byUser: HoursMetric[];
-    dueBuckets: NamedCount[];
-    agingBuckets: NamedCount[];
-    progressBuckets: NamedCount[];
-  };
-  recent: {
-    journals: RecentJournal[];
-    timeEntries: RecentTimeEntry[];
-  };
-};
-
-type Drilldown =
-  | { type: "status"; value: string }
-  | { type: "priority"; value: string }
-  | { type: "tracker"; value: string }
-  | { type: "category"; value: string }
-  | { type: "project"; value: string }
-  | { type: "assignee"; value: string }
-  | { type: "day"; value: string; metric: "journals" | "time" }
-  | null;
+const tabs = ["Overview", "Delivery", "Time & effort", "Activity"] as const;
 
 type ReportsFilters = {
   days: number;
+  project: string;
   issueId: string;
   from: string;
   to: string;
@@ -94,30 +19,12 @@ type ReportsFilters = {
 
 const DEFAULT_FILTERS: ReportsFilters = {
   days: 30,
+  project: "",
   issueId: "",
   from: "",
   to: "",
   assignees: "",
 };
-
-const DONUT_COLORS = ["#006d77", "#00515a", "#34d399", "#fbbf24", "#f87171", "#38bdf8", "#fb923c", "#a3e635", "#e879f9", "#2dd4bf"];
-
-function formatDayLabel(key: string): string {
-  const d = new Date(`${key}T00:00:00`);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-function formatTimeAgo(dateStr: string): string {
-  const now = new Date();
-  const date = new Date(dateStr);
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  if (diffMins < 60) return `${diffMins}m ago`;
-  const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
-}
 
 function ReportsLoadingShell() {
   return (
@@ -146,88 +53,45 @@ function ReportsLoadingShell() {
 }
 
 export default function ReportsPage() {
-  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<ReportsFilters>(DEFAULT_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<ReportsFilters>(DEFAULT_FILTERS);
-  const [drilldown, setDrilldown] = useState<Drilldown>(null);
+  const [tab, setTab] = useState<typeof tabs[number]>("Overview");
+  const [selection, setSelection] = useState<Selection | null>(null);
   const [data, setData] = useState<ReportData | null>(null);
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const [activityExpanded, setActivityExpanded] = useState(false);
-  const [activityFilter, setActivityFilter] = useState<"all" | "comment" | "time">("all");
-  const [activityShowAll, setActivityShowAll] = useState(false);
-  const prefetchedIssueIdsRef = useRef<Set<number>>(new Set());
-
-  const prefetchIssueDetail = useCallback((targetIssueId: number) => {
-    if (!Number.isInteger(targetIssueId) || targetIssueId <= 0) return;
-    if (prefetchedIssueIdsRef.current.has(targetIssueId)) return;
-    prefetchedIssueIdsRef.current.add(targetIssueId);
-    router.prefetch(`/issues/${targetIssueId}`);
-    void fetch(`/api/issues/${targetIssueId}`, { cache: "no-store" }).catch(() => {
-      prefetchedIssueIdsRef.current.delete(targetIssueId);
-    });
-  }, [router]);
-
-  const loadReportData = useCallback(async () => {
-    const params = new URLSearchParams();
-    params.set("days", String(appliedFilters.days));
-    if (appliedFilters.issueId.trim()) params.set("issueId", appliedFilters.issueId.trim());
-    if (appliedFilters.from.trim()) params.set("from", appliedFilters.from.trim());
-    if (appliedFilters.to.trim()) params.set("to", appliedFilters.to.trim());
-    if (appliedFilters.assignees.trim()) params.set("assignees", appliedFilters.assignees.trim());
-
-    const res = await fetch(`/api/reports?${params.toString()}`, { cache: "no-store" });
-    const json = (await res.json()) as ReportData & { error?: string };
-    if (!res.ok) throw new Error(json.error ?? "Unable to load reports");
-    setData(json);
-  }, [appliedFilters]);
+  const [options, setOptions] = useState<{ projects: string[]; assignees: string[] }>({ projects: [], assignees: [] });
+  const unfiltered = !appliedFilters.project && !appliedFilters.assignees && !appliedFilters.issueId;
 
   useEffect(() => {
-    void (async () => {
+    const controller = new AbortController();
+    async function loadReportData() {
       setLoading(true);
       setError(null);
-      try {
-        await loadReportData();
-        setDrilldown(null);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Unable to load reports");
-      } finally {
-        setLoading(false);
+      const params = new URLSearchParams({ detail: "1", days: String(appliedFilters.days) });
+      for (const key of ["project", "assignees", "issueId", "from", "to"] as const) {
+        if (appliedFilters[key].trim()) params.set(key, appliedFilters[key].trim());
       }
-    })();
-  }, [loadReportData]);
-
-  if (loading && !data) return <ReportsLoadingShell />;
-  if (error && !data) return <main className="dashboard"><p className="error-banner">{error}</p></main>;
-  if (!data) return null;
-
-  const { aggregates, stats, trends, recent } = data;
-
-  const journalTotal = trends.journalDaySeries.reduce((s: number, p) => s + p.value, 0);
-  const timeTotal = trends.timeDaySeries.reduce((s: number, p) => s + p.value, 0);
-  const peakJournals = trends.journalDaySeries.reduce((a: TrendPoint, p) => p.value > a.value ? p : a, { key: "-", value: 0 });
-  const avgHoursPerDay = trends.timeDaySeries.length > 0 ? Number((timeTotal / trends.timeDaySeries.length).toFixed(1)) : 0;
-
-  const openRate = stats.totalIssues > 0 ? Math.round((stats.openIssues / stats.totalIssues) * 100) : 0;
-  const overdueOpenRate = stats.openIssues > 0 ? Math.round((stats.overdueOpenIssues / stats.openIssues) * 100) : 0;
-  const unassignedOpenRate = stats.openIssues > 0 ? Math.round((stats.unassignedOpenIssues / stats.openIssues) * 100) : 0;
-  const staleOpenRate = stats.openIssues > 0 ? Math.round((stats.staleOpenIssues30d / stats.openIssues) * 100) : 0;
-  const overspentRate = stats.estimatedOpenIssues > 0 ? Math.round((stats.overspentOpenIssues / stats.estimatedOpenIssues) * 100) : 0;
-
-  const knownAssignees = aggregates.byAssignee.map((i) => i.name).filter((n) => n && n !== "Unassigned");
-  const explicitFrom = parseReportDateOnly(appliedFilters.from);
-  const explicitTo = parseReportDateOnly(appliedFilters.to);
-  const effectiveDateWindow = getEffectiveReportDateWindow(appliedFilters.days, explicitFrom, explicitTo);
-  const dateWindowSummary = explicitFrom || explicitTo
-    ? `${formatReportDateOnly(effectiveDateWindow.start)} – ${formatReportDateOnly(effectiveDateWindow.end)}`
-    : `Last ${appliedFilters.days} days`;
-  const filterSummary = [
-    dateWindowSummary,
-    appliedFilters.issueId.trim() ? `Issue #${appliedFilters.issueId.trim()}` : "",
-    appliedFilters.assignees.trim() ? `Assignees: ${appliedFilters.assignees.trim()}` : "",
-  ].filter(Boolean);
-  const showDateWindowInHero = appliedFilters.days !== 30 || explicitFrom || explicitTo;
+      try {
+        const res = await fetch("/api/reports?" + params, { cache: "no-store", signal: controller.signal });
+        const json = await res.json() as ReportData & { error?: string };
+        if (!res.ok) throw new Error(json.error || "Unable to load reports");
+        if (controller.signal.aborted) return;
+        setData(json);
+        setSelection(null);
+        if (unfiltered) setOptions({
+          projects: [...new Set(json.issues.map(i => i.project))].sort(),
+          assignees: [...new Set(json.issues.map(i => i.assignee))].sort(),
+        });
+      } catch (e) {
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Unable to load reports");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void loadReportData();
+    return () => controller.abort();
+  }, [appliedFilters, unfiltered]);
 
   function applyFilters(event?: FormEvent) {
     event?.preventDefault();
@@ -241,451 +105,159 @@ export default function ReportsPage() {
       return;
     }
     setError(null);
-    setAppliedFilters(filters);
+    setLoading(true);
+    setAppliedFilters({ ...filters });
   }
 
   function resetFilters() {
     setError(null);
     setFilters(DEFAULT_FILTERS);
-    setAppliedFilters(DEFAULT_FILTERS);
-    setDrilldown(null);
+    setLoading(true);
+    setAppliedFilters({ ...DEFAULT_FILTERS });
+    setSelection(null);
   }
 
-  const recentActivity = [
-    ...recent.journals.map((j) => ({
-      type: "comment" as const,
-      timestamp: j.createdOnRemote,
-      issueId: j.issueId,
-      issueSubject: j.issueSubject,
-      author: j.author ?? "Unknown",
-      detail: j.notes?.slice(0, 80) ?? "",
-    })),
-    ...recent.timeEntries.map((t) => ({
-      type: "time" as const,
-      timestamp: t.spentOn,
-      issueId: t.issueId,
-      issueSubject: t.issueSubject,
-      author: t.authorName ?? "Unknown",
-      detail: `${t.hours.toFixed(1)}h${t.activityName ? ` · ${t.activityName}` : ""}`,
-    })),
-  ]
-    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
-    .slice(0, 20);
-  const activityCounts = {
-    all: recentActivity.length,
-    comment: recentActivity.filter((event) => event.type === "comment").length,
-    time: recentActivity.filter((event) => event.type === "time").length,
-  };
-  const filteredActivity = activityFilter === "all"
-    ? recentActivity
-    : recentActivity.filter((event) => event.type === activityFilter);
-  const visibleActivity = filteredActivity.slice(0, activityShowAll ? filteredActivity.length : 8);
-
-  const statusSegments = aggregates.byStatus.slice(0, 6).map((s, i) => ({
-    name: s.name,
-    value: s.count,
-    color: DONUT_COLORS[i % DONUT_COLORS.length],
-  }));
-
-  const prioritySegments = aggregates.byPriority.slice(0, 5).map((p, i) => ({
-    name: p.name,
-    value: p.count,
-    color: DONUT_COLORS[(i + 3) % DONUT_COLORS.length],
-  }));
-
-  const drillTitle = () => {
-    if (!drilldown) return "";
-    const map: Record<string, string> = {
-      status: `Status: ${drilldown.value}`,
-      priority: `Priority: ${drilldown.value}`,
-      tracker: `Tracker: ${drilldown.value}`,
-      category: `Category: ${drilldown.value}`,
-      project: `Project: ${drilldown.value}`,
-      assignee: `Assignee: ${drilldown.value}`,
-    };
-    if (drilldown.type === "day") {
-      return `${drilldown.metric === "journals" ? "Comments" : "Time logged"} on ${formatDayLabel(drilldown.value)}`;
-    }
-    return map[drilldown.type] || "";
+  if (loading && !data) return <ReportsLoadingShell />;
+  const select: SelectIssues = (title, issues) => {
+    setSelection({ title, issues });
+    requestAnimationFrame(() => document.getElementById("report-queue")?.focus());
   };
 
-  return (
-    <main className="dashboard reports-v2">
-      {/* Hero */}
-      <header className="card hero">
-        <div className="hero-top">
-          <div>
-            <p className="kicker">Analytics</p>
-            <h1>Redmine Reports</h1>
-            <p className="muted">
-              Insights across <strong>{stats.totalIssues.toLocaleString()}</strong> issues
-              {showDateWindowInHero && <span> · {dateWindowSummary}</span>}
-            </p>
-          </div>
-          <div className="hero-actions">
-          </div>
+  return <main className="dashboard rq" aria-busy={loading}>
+    <header className="rq-head">
+      <div><p className="kicker">Analytics</p><h1>Issue reports</h1></div>
+      {data && <small>Current backlog · {data.today}</small>}
+    </header>
+    <div className="card rq-toolbar">
+      <nav aria-label="Report sections">
+        {tabs.map(name => <button key={name} aria-pressed={tab === name}
+          onClick={() => { setTab(name); setSelection(null); }}>{name}</button>)}
+      </nav>
+      <form onSubmit={applyFilters}>
+        <select aria-label="Activity window" value={filters.from || filters.to ? "custom" : filters.days}
+          onChange={e => setFilters({ ...filters, days: Number(e.target.value), from: "", to: "" })}>
+          {(filters.from || filters.to) && <option value="custom">Custom activity dates</option>}
+          {[7, 14, 30, 60, 90].map(n => <option key={n} value={n}>Activity · {n} days</option>)}
+        </select>
+        <input type="date" aria-label="Activity from" value={filters.from} onChange={e => setFilters({ ...filters, from: e.target.value })} />
+        <input type="date" aria-label="Activity to" value={filters.to} onChange={e => setFilters({ ...filters, to: e.target.value })} />
+        <input list="rq-projects" aria-label="Project" placeholder="All projects" value={filters.project}
+          onChange={e => setFilters({ ...filters, project: e.target.value })} />
+        <datalist id="rq-projects">{options.projects.map(n => <option key={n} value={n} />)}</datalist>
+        <input list="rq-assignees" aria-label="Assignees" placeholder="All assignees" title="Comma-separated names"
+          value={filters.assignees} onChange={e => setFilters({ ...filters, assignees: e.target.value })} />
+        <datalist id="rq-assignees">{options.assignees.map(n => <option key={n} value={n} />)}</datalist>
+        <input type="number" min={1} aria-label="Redmine issue ID" placeholder="Issue #" value={filters.issueId}
+          onChange={e => setFilters({ ...filters, issueId: e.target.value })} />
+        <button type="submit" className="btn-primary" disabled={loading}>{loading ? "Loading…" : "Apply"}</button>
+        <button type="button" className="rq-link" onClick={resetFilters}>Reset</button>
+      </form>
+    </div>
+    {error && <p className="error-banner" role="alert">{error}</p>}
+    {data && !loading && !error && <ReportView key={JSON.stringify(appliedFilters)} data={data} tab={tab}
+      select={select} selection={selection} clear={() => setSelection(null)} unfiltered={unfiltered} />}
+  </main>;
+}
+
+function ReportView({ data, tab, select, selection, clear, unfiltered }: {
+  data: ReportData; tab: typeof tabs[number]; select: SelectIssues;
+  selection: Selection | null; clear: () => void; unfiltered: boolean;
+}) {
+  const { issues, period, entries, journals } = data;
+  const open = issues.filter(i => i.open);
+  const done = issues.filter(i => !i.open);
+  const overdue = open.filter(i => i.overdue);
+  const estimated = open.filter(i => (i.estimated ?? 0) > 0);
+  const over = estimated.filter(i => (i.spent ?? 0) > i.estimated!);
+  const missing = entries.filter(t => !t.author);
+  const time = entries.reduce((sum, t) => sum + t.hours, 0);
+  const activity = (title: string, events: { issueId: string }[]) => {
+    const ids = new Set(events.map(e => e.issueId));
+    select(title, issues.filter(i => ids.has(i.id)));
+  };
+  const summary = <section className="card rq-panel">
+    <div className="rq-head"><h2>Activity · {period.start} – {period.end}</h2>
+      <small>Compared with {period.previousStart} – {period.previousEnd}</small></div>
+    <div className="rq-metrics">
+      <button onClick={() => activity("Logged hours", entries)}>Logged hours<strong>{hours(time)}</strong>Previously {hours(period.hours)}</button>
+      <button onClick={() => activity("Time entries", entries)}>Time entries<strong>{entries.length}</strong>Previously {period.entries}</button>
+      <button onClick={() => activity("Journal updates", journals)}>Journal updates<strong>{journals.length}</strong>Previously {period.updates}</button>
+    </div>
+    {missing.length > 0 && <p className="rq-notice">Author missing for {hours(missing.reduce((sum, t) => sum + t.hours, 0))} of {hours(time)}. Author totals are incomplete.</p>}
+  </section>;
+  const queue = <IssueQueue key={selection?.title ?? "open"} selection={selection ?? { title: "Open issues", issues: open }}
+    clear={selection ? clear : undefined} />;
+
+  return <>
+    {tab === "Overview" && <>
+      <section className="card rq-panel">
+        <div className="rq-head"><h2>Current backlog</h2><button className="rq-link" onClick={() => select("All issues", issues)}>{issues.length} issues · All dates</button></div>
+        <div className="rq-track"><i style={{ width: (100 * open.length / (issues.length || 1)) + "%" }} /></div>
+        <div className="rq-head">
+          <button onClick={() => select("Open issues", open)}>{open.length} open · {Math.round(100 * open.length / (issues.length || 1))}%</button>
+          <button onClick={() => select("In progress", open.filter(i => i.inProgress))}>{open.filter(i => i.inProgress).length} in progress</button>
+          <button onClick={() => select("Completed issues", done)}>{done.length} completed</button>
         </div>
-      </header>
-
-      {error && <p className="error-banner">{error}</p>}
-
-      {/* Filters */}
-      <section className={`card filters-panel reports-filters-panel${filtersExpanded ? " is-expanded" : ""}`}>
-        <button
-          type="button"
-          className="report-panel-head reports-filters-toggle"
-          onClick={() => setFiltersExpanded((expanded) => !expanded)}
-          aria-expanded={filtersExpanded}
-          aria-controls="reports-filter-controls"
-        >
-          <span className="reports-filters-heading">
-            <span className="reports-filters-title">Filters</span>
-            <span className="muted reports-filters-summary">{filterSummary.join(" · ")}</span>
-          </span>
-          <span className="reports-filters-chevron" aria-hidden="true">{filtersExpanded ? "▾" : "▸"}</span>
-        </button>
-        <form id="reports-filter-controls" className="filters-form" hidden={!filtersExpanded} onSubmit={applyFilters}>
-          <div className="filters-grid">
-            <label className="filter-field">
-              <span className="filter-label">Time Window</span>
-              <select value={filters.days} onChange={(e) => setFilters((p) => ({ ...p, days: Number(e.target.value) }))} disabled={loading}>
-                <option value={7}>7 days</option>
-                <option value={14}>14 days</option>
-                <option value={30}>30 days</option>
-                <option value={60}>60 days</option>
-                <option value={90}>90 days</option>
-              </select>
-            </label>
-            <label className="filter-field">
-              <span className="filter-label">Issue ID</span>
-              <input type="number" min={1} placeholder="e.g. 113112" value={filters.issueId} onChange={(e) => setFilters((p) => ({ ...p, issueId: e.target.value }))} disabled={loading} />
-            </label>
-            <label className="filter-field">
-              <span className="filter-label">From</span>
-              <input type="date" value={filters.from} onChange={(e) => setFilters((p) => ({ ...p, from: e.target.value }))} disabled={loading} />
-            </label>
-            <label className="filter-field">
-              <span className="filter-label">To</span>
-              <input type="date" value={filters.to} onChange={(e) => setFilters((p) => ({ ...p, to: e.target.value }))} disabled={loading} />
-            </label>
-            <label className="filter-field filter-field-wide">
-              <span className="filter-label">Assignees</span>
-              <input type="text" placeholder="Comma-separated names" value={filters.assignees} onChange={(e) => setFilters((p) => ({ ...p, assignees: e.target.value }))} list="reports-assignees-list" disabled={loading} />
-              <datalist id="reports-assignees-list">
-                {knownAssignees.map((n) => <option key={n} value={n} />)}
-                <option value="Unassigned" />
-              </datalist>
-            </label>
-          </div>
-          <div className="filters-actions">
-            <button type="submit" className="btn-primary" disabled={loading}>Apply</button>
-            <button type="button" className="secondary-button" onClick={resetFilters} disabled={loading}>Reset</button>
-          </div>
-        </form>
       </section>
-
-      {/* Stats Grid */}
-      <div className="reports-stats-grid reports-stats-grid--four">
-        <StatCard
-          label="Total Issues"
-          value={stats.totalIssues.toLocaleString()}
-          foot={`${stats.totalWithDueDate.toLocaleString()} with due dates`}
-          icon="📋"
-          tone="info"
-        />
-        <StatCard
-          label="Time Logged"
-          value={`${stats.totalTimeHours.toLocaleString()}h`}
-          foot={`${stats.totalTimelogs} entries · ${avgHoursPerDay}h/day`}
-          icon="⏱"
-          tone="success"
-        />
-        <StatCard
-          label="Comments"
-          value={journalTotal.toLocaleString()}
-          foot={`Peak ${peakJournals.value} on ${formatDayLabel(peakJournals.key)}`}
-          icon="💬"
-          tone="success"
-        />
-        <StatCard
-          label="Open Rate"
-          value={`${openRate}%`}
-          foot={`${stats.openIssues} open · ${stats.closedIssues} closed`}
-          icon="📊"
-          tone={openRate > 70 ? "warning" : "success"}
-        />
+      <div className="rq-grid">
+        <Bars title="Needs attention" total={open.length} select={select} groups={[
+          { label: "Overdue", issues: overdue, tone: "rq-risk" },
+          { label: "Blocked", issues: open.filter(i => i.blocked), tone: "rq-warning" },
+          { label: "Unassigned", issues: open.filter(i => i.assignee === "Unassigned"), tone: "rq-warning" },
+          { label: "Stale 30d+", issues: open.filter(i => i.age >= 30) },
+          { label: "High priority", issues: open.filter(i => /^(high|urgent|immediate)$/i.test(i.priority)) },
+          { label: "Over estimate", issues: over, tone: "rq-risk" },
+        ]} />
+        <IssueBars title="Issue status" rows={issues} label={i => i.status} select={select} />
       </div>
-
-      {/* Health Cards */}
-      <div className="reports-health-grid">
-        <div className="health-card health-open">
-          <div className="health-head">
-            <span className="health-icon">🟢</span>
-            <span className="health-label">Open Queue</span>
-          </div>
-          <div className="health-value">{stats.openIssues.toLocaleString()}</div>
-          <div className="health-foot">{stats.inProgressOpenIssues} in progress</div>
-          <ProgressRing value={Math.min(100, openRate)} color="#34d399" size={40} strokeWidth={4} />
-        </div>
-        <div className="health-card health-danger">
-          <div className="health-head">
-            <span className="health-icon">🔴</span>
-            <span className="health-label">Overdue</span>
-          </div>
-          <div className="health-value">{stats.overdueOpenIssues.toLocaleString()}</div>
-          <div className="health-foot">{stats.blockedOpenIssues} blocked · {overdueOpenRate}% of open</div>
-        </div>
-        <div className="health-card health-warning">
-          <div className="health-head">
-            <span className="health-icon">🟡</span>
-            <span className="health-label">Unassigned</span>
-          </div>
-          <div className="health-value">{stats.unassignedOpenIssues.toLocaleString()}</div>
-          <div className="health-foot">{unassignedOpenRate}% of open · avg {stats.avgDoneRatioOpen}% done</div>
-        </div>
-        <div className="health-card health-muted">
-          <div className="health-head">
-            <span className="health-icon">⚪</span>
-            <span className="health-label">Stale 30d+</span>
-          </div>
-          <div className="health-value">{stats.staleOpenIssues30d.toLocaleString()}</div>
-          <div className="health-foot">{staleOpenRate}% of open · {overspentRate}% over estimate</div>
-        </div>
+      <details><summary>How are these counted?</summary>
+        <p>Attention groups overlap. Percentages use all open issues. Stale means no issue update for 30 days. High priority includes Urgent and Immediate. Blocked includes waiting, paused and on hold. Completed groups closed, resolved, success and done statuses.</p>
+      </details>
+      {summary}
+      {queue}
+      {unfiltered && <BacklogHistory data={data} count={open.length} />}
+    </>}
+    {tab === "Delivery" && <>
+      <div className="rq-head"><h2>Current delivery</h2><small>Open issues · All dates</small></div>
+      <div className="rq-grid">
+        <IssueBars title="Open by project" rows={open} label={i => i.project} select={select} />
+        <IssueBars title="Overdue by project" rows={overdue} label={i => i.project} select={select} />
+        <IssueBars title="Workload by assignee" rows={open} label={i => i.assignee} select={select} />
+        <IssueBars title="Overdue by parent" rows={overdue} label={i => i.parent} select={select} />
+        <IssueBars title="Deadlines" rows={open} label={i => i.deadline} select={select} />
+        <IssueBars title="Last issue update" rows={open} label={i => i.age < 7 ? "Under 7 days" : i.age < 30 ? "7–29 days" : i.age <= 90 ? "30–90 days" : "Over 90 days"} select={select} />
+        <IssueBars title="Status" rows={open} label={i => i.status} select={select} />
+        <IssueBars title="Priority" rows={open} label={i => i.priority} select={select} />
+        <IssueBars title="Recorded progress" rows={open} label={i => i.progress} select={select} />
+        <IssueBars title="Priority · all issues" rows={issues} label={i => i.priority} select={select} />
       </div>
-
-      {/* Drilldown banner */}
-      {drilldown && (
-        <div className="drilldown-banner">
-          <span className="drilldown-text">{drillTitle()}</span>
-          <button type="button" className="secondary-button reports-clear-btn" onClick={() => setDrilldown(null)}>Clear</button>
-        </div>
-      )}
-
-      {/* Charts - Row 1: Trends (2 columns) */}
-      <div className="reports-charts-grid reports-charts-row-2">
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Comments Trend</h3>
-            <span className="report-panel-badge">{journalTotal} total</span>
-          </div>
-          <AreaChart
-            points={trends.journalDaySeries}
-            stroke="#f59e0b"
-            fill="#fbbf24"
-            tooltipLabel={(k, v) => `${formatDayLabel(k)}: ${v} comments`}
-            onClick={(key) => setDrilldown({ type: "day", value: key, metric: "journals" })}
-          />
-        </div>
-
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Time Logged</h3>
-            <span className="report-panel-badge">{timeTotal.toFixed(1)}h total</span>
-          </div>
-          <AreaChart
-            points={trends.timeDaySeries}
-            stroke="#10b981"
-            fill="#34d399"
-            tooltipLabel={(k, v) => `${formatDayLabel(k)}: ${v}h`}
-            onClick={(key) => setDrilldown({ type: "day", value: key, metric: "time" })}
-          />
-        </div>
+      {queue}
+    </>}
+    {tab === "Time & effort" && <>
+      {summary}
+      <DailyChart data={data} time select={select} />
+      <div className="rq-grid">
+        <TimeBars title="Hours by project" data={data} label={(_, issue) => issue.project} select={select} />
+        <TimeBars title="Hours by activity" data={data} label={t => t.activity} select={select} />
+        <TimeBars title="Hours by source" data={data} label={t => t.source} select={select} />
+        <TimeBars title="Hours by author" data={data} label={t => t.author || "No author"} select={select} />
       </div>
-
-      {/* Row 2: Status, Priority, Activity (3 columns) */}
-      <div className="reports-charts-grid reports-charts-row-3">
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Status Distribution</h3>
-          </div>
-          <DonutChart
-            segments={statusSegments}
-            centerLabel="Total"
-            centerValue={stats.totalIssues}
-            onClick={(name) => setDrilldown({ type: "status", value: name })}
-          />
+      <section className="card rq-panel">
+        <h2>Open issue estimates · All dates</h2>
+        <p>Lifetime hours on {estimated.length} estimated issues. <button className="rq-link" onClick={() => select("Over estimate", over)}>{over.length} over estimate</button></p>
+        <div className="rq-metrics">
+          <button onClick={() => select("Estimated issues", estimated)}>Estimated<strong>{hours(estimated.reduce((sum, i) => sum + i.estimated!, 0))}</strong></button>
+          <button onClick={() => select("Estimated issues", estimated)}>Spent<strong>{hours(estimated.reduce((sum, i) => sum + (i.spent ?? 0), 0))}</strong></button>
+          <button onClick={() => select("Without estimate", open.filter(i => (i.estimated ?? 0) <= 0))}>Without estimate<strong>{open.length - estimated.length}</strong></button>
         </div>
-
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Priority Mix</h3>
-          </div>
-          <DonutChart
-            segments={prioritySegments}
-            centerLabel="Priority"
-            centerValue={aggregates.byPriority.reduce((s, p) => s + p.count, 0)}
-            onClick={(name) => setDrilldown({ type: "priority", value: name })}
-          />
-        </div>
-
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Time by Activity</h3>
-          </div>
-          <BarChartEnhanced
-            items={trends.byActivity.map((a) => ({ name: a.name, value: a.hours }))}
-          />
-        </div>
-      </div>
-
-      {/* Row 3: Time by User, Top Assignees, Due Risk (3 columns) */}
-      <div className="reports-charts-grid reports-charts-row-3">
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Time by User</h3>
-          </div>
-          <BarChartEnhanced
-            items={trends.byUser.map((u) => ({ name: u.name, value: u.hours }))}
-          />
-        </div>
-
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Top Assignees</h3>
-          </div>
-          <BarChartEnhanced
-            items={aggregates.byAssignee.slice(0, 8).map((a) => ({ name: a.name, value: a.count }))}
-            onClick={(name) => setDrilldown({ type: "assignee", value: name })}
-            active={drilldown?.type === "assignee" ? drilldown.value : undefined}
-          />
-        </div>
-
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Due Risk</h3>
-          </div>
-          <BarChartEnhanced
-            items={trends.dueBuckets.map((b) => ({ name: b.name, value: b.count }))}
-            colors={["#f87171", "#fb923c", "#fbbf24", "#34d399", "#94a3b8"]}
-          />
-        </div>
-      </div>
-
-      {/* Row 4: Activity aging, Progress, Overdue by Parent (3 columns or 2) */}
-      <div className="reports-charts-grid reports-charts-row-3">
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Activity Aging</h3>
-          </div>
-          <BarChartEnhanced
-            items={trends.agingBuckets.map((b) => ({ name: b.name, value: b.count }))}
-            colors={["#34d399", "#fbbf24", "#fb923c", "#f87171"]}
-          />
-        </div>
-
-        <div className="card report-panel">
-          <div className="report-panel-head">
-            <h3>Progress</h3>
-          </div>
-          <BarChartEnhanced
-            items={trends.progressBuckets.map((b) => ({ name: b.name, value: b.count }))}
-            colors={["#f87171", "#fb923c", "#fbbf24", "#38bdf8", "#34d399"]}
-          />
-        </div>
-
-        {stats.overdueParents.length > 0 && (
-          <div className="card report-panel">
-            <div className="report-panel-head">
-              <h3>Overdue by Parent</h3>
-            </div>
-            <BarChartEnhanced
-              items={stats.overdueParents.map((p) => ({ name: p.label, value: p.count }))}
-              colors={["#f87171", "#fb923c", "#fbbf24"]}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Activity Feed */}
-      <section className="card report-panel activity-panel">
-        <button
-          type="button"
-          className="report-panel-head activity-toggle"
-          onClick={() => setActivityExpanded((v) => !v)}
-          aria-expanded={activityExpanded}
-        >
-          <div>
-            <h3>Recent Activity</h3>
-            <p className="muted">Latest comments and time entries</p>
-          </div>
-          <span className="activity-toggle-chevron" aria-hidden="true">
-            {activityExpanded ? "▾" : "▸"} {recentActivity.length}
-          </span>
-        </button>
-        {activityExpanded && (
-          <>
-            <div className="activity-feed-controls">
-              <div className="activity-filters" role="group" aria-label="Filter recent activity">
-                {([
-                  ["all", "All", activityCounts.all],
-                  ["comment", "Comments", activityCounts.comment],
-                  ["time", "Time entries", activityCounts.time],
-                ] as const).map(([value, label, count]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="activity-filter-btn"
-                    aria-pressed={activityFilter === value}
-                    onClick={() => {
-                      setActivityFilter(value);
-                      setActivityShowAll(false);
-                    }}
-                  >
-                    {label} <span className="activity-filter-count">{count}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-            {visibleActivity.length > 0 ? (
-              <div className="activity-timeline">
-                {visibleActivity.map((event, idx) => (
-                  <Link
-                    key={`${event.issueId}-${event.timestamp}-${idx}`}
-                    href={`/issues/${event.issueId}`}
-                    className="activity-item"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onMouseEnter={() => prefetchIssueDetail(event.issueId)}
-                    onFocus={() => prefetchIssueDetail(event.issueId)}
-                  >
-                    <div className={`activity-dot ${event.type === "comment" ? "dot-comment" : "dot-time"}`} />
-                    <div className="activity-body">
-                      <div className="activity-head">
-                        <span className="activity-issue" title={event.issueSubject}>#{event.issueId} {event.issueSubject}</span>
-                        <span className="activity-time">{formatTimeAgo(event.timestamp)}</span>
-                      </div>
-                      <div className="activity-detail">
-                        <span className={`activity-type type-${event.type}`}>
-                          {event.type === "comment" ? "💬 Comment" : "⏱ Time"}
-                        </span>
-                        <span className="activity-author">{event.author}</span>
-                        {event.detail && <span className="activity-note" title={event.detail}>{event.detail}</span>}
-                      </div>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <p className="muted activity-empty">
-                {activityFilter === "all"
-                  ? "No recent activity."
-                  : activityFilter === "comment"
-                    ? "No recent comments."
-                    : "No recent time entries."}
-              </p>
-            )}
-            {filteredActivity.length > 8 && (
-              <button
-                type="button"
-                className="activity-show-more"
-                onClick={() => setActivityShowAll((expanded) => !expanded)}
-              >
-                {activityShowAll ? "Show fewer" : `Show all ${filteredActivity.length}`}
-              </button>
-            )}
-          </>
-        )}
       </section>
-    </main>
-  );
+      {selection && queue}
+    </>}
+    {tab === "Activity" && <>
+      {summary}
+      <DailyChart data={data} select={select} />
+      {selection && queue}
+      <ActivityFeed data={data} />
+    </>}
+  </>;
 }
