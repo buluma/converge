@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import ReportsPage from "./page";
+import ReportsPage from "@/app/reports/page";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -70,13 +70,13 @@ it("finds a mixed journal under either activity filter without duplicating it", 
   }
 });
 
-function queueReport() {
+function queueReport(activityError?: string) {
   const issues = ["Zulu", "Immediate", "Alpha", "Low"].map((priority, index) => ({
     id: String(index), number: index + 1, subject: "Task " + index, project: "Ops", open: true,
     status: "New", assignee: "Sam", priority, updated: "2026-03-01", estimated: 0.3,
     spent: index === 1 ? 0.31 : 0.1 + 0.2,
   }));
-  const data = { userId: "test", today: "2026-03-31", issues, journals: [], entries: [],
+  const data = { activityError, userId: "test", today: "2026-03-31", issues, journals: [], entries: [],
     period: { start: "2026-01-01", end: "2026-03-31", hours: 0, updates: 0, entries: 0 } };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => data }));
   render(<ReportsPage />);
@@ -114,4 +114,43 @@ it("keeps both endpoint labels in the scrolling daily chart with their bars", as
   expect(scroll.querySelectorAll("button")).toHaveLength(90);
   expect(scroll.querySelector(".rq-axis")?.firstElementChild?.textContent).toBe("2026-01-01");
   expect(scroll.querySelector(".rq-axis")?.lastElementChild?.textContent).toBe("2026-03-31");
+});
+
+it("preserves explicit dates and a numeric preset when custom is selected", async () => {
+  queueReport();
+  const window = await screen.findByLabelText("Activity window");
+  fireEvent.change(window, { target: { value: "14" } });
+  fireEvent.change(screen.getByLabelText("Activity from"), { target: { value: "2026-01-01" } });
+  fireEvent.change(window, { target: { value: "custom" } });
+  fireEvent.click(screen.getByText("Apply"));
+  await screen.findByRole("table");
+  const params = new URL(String(vi.mocked(fetch).mock.calls[1][0]), "http://localhost").searchParams;
+  expect(params.get("days")).toBe("14");
+  expect(params.get("from")).toBe("2026-01-01");
+});
+
+it("retains the last report when a draft date range fails validation", async () => {
+  queueReport();
+  const table = await screen.findByRole("table");
+  fireEvent.change(screen.getByLabelText("Activity from"), { target: { value: "2026-03-02" } });
+  fireEvent.change(screen.getByLabelText("Activity to"), { target: { value: "2026-03-01" } });
+  fireEvent.click(screen.getByText("Apply"));
+  expect(screen.getByRole("alert").textContent).toMatch(/invalid/i);
+  expect(screen.getByRole("table")).toBe(table);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the backlog, delivery and estimates available during activity overflow", async () => {
+  queueReport("Choose a shorter period.");
+  await screen.findByRole("table");
+  expect(screen.getByText("Choose a shorter period.")).toBeTruthy();
+  expect(screen.queryByText("Logged hours")).toBeNull();
+  fireEvent.click(screen.getByText("Delivery"));
+  expect(screen.getByText("Open by project")).toBeTruthy();
+  fireEvent.click(screen.getByText("Time & effort"));
+  expect(screen.getByText("1 over estimate")).toBeTruthy();
+  expect(screen.queryByText("Daily hours")).toBeNull();
+  fireEvent.click(screen.getByText("Activity"));
+  expect(screen.getByText("Choose a shorter period.")).toBeTruthy();
+  expect(screen.queryByText("No matching activity.")).toBeNull();
 });

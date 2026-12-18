@@ -56,6 +56,7 @@ function ReportsLoadingShell() {
 export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [filters, setFilters] = useState<ReportsFilters>(DEFAULT_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<ReportsFilters>(DEFAULT_FILTERS);
   const [tab, setTab] = useState<typeof tabs[number]>("Overview");
@@ -99,20 +100,20 @@ export default function ReportsPage() {
     event?.preventDefault();
     const trimmed = filters.issueId.trim();
     if (trimmed && (!/^\d+$/.test(trimmed) || Number.parseInt(trimmed, 10) <= 0)) {
-      setError("Issue ID must be a positive number.");
+      setFormError("Issue ID must be a positive number.");
       return;
     }
     if (filters.from && filters.to && new Date(filters.from).getTime() > new Date(filters.to).getTime()) {
-      setError("Date range is invalid.");
+      setFormError("Date range is invalid.");
       return;
     }
-    setError(null);
+    setFormError(null);
     setLoading(true);
     setAppliedFilters({ ...filters });
   }
 
   function resetFilters() {
-    setError(null);
+    setFormError(null);
     setFilters(DEFAULT_FILTERS);
     setLoading(true);
     setAppliedFilters({ ...DEFAULT_FILTERS });
@@ -137,7 +138,9 @@ export default function ReportsPage() {
       </nav>
       <form onSubmit={applyFilters}>
         <select aria-label="Activity window" value={filters.from || filters.to ? "custom" : filters.days}
-          onChange={e => setFilters({ ...filters, days: Number(e.target.value), from: "", to: "" })}>
+          onChange={e => {
+            if (e.target.value !== "custom") setFilters({ ...filters, days: Number(e.target.value), from: "", to: "" });
+          }}>
           {(filters.from || filters.to) && <option value="custom">Custom activity dates</option>}
           {[7, 14, 30, 60, 90].map(n => <option key={n} value={n}>Activity · {n} days</option>)}
         </select>
@@ -155,7 +158,7 @@ export default function ReportsPage() {
         <button type="button" className="rq-link" onClick={resetFilters}>Reset</button>
       </form>
     </div>
-    {error && <p className="error-banner" role="alert">{error}</p>}
+    {(formError || error) && <p className="error-banner" role="alert">{formError || error}</p>}
     {data && !loading && !error && <ReportView key={JSON.stringify(appliedFilters)} data={data} tab={tab}
       select={select} selection={selection} clear={() => setSelection(null)} unfiltered={unfiltered} />}
   </main>;
@@ -177,7 +180,7 @@ function ReportView({ data, tab, select, selection, clear, unfiltered }: {
     const ids = new Set(events.map(e => e.issueId));
     select(title, issues.filter(i => ids.has(i.id)));
   };
-  const summary = <section className="card rq-panel">
+  const summary = data.activityError ? <p className="rq-notice" role="status">{data.activityError}</p> : <section className="card rq-panel">
     <div className="rq-head"><h2>Activity · {period.start} – {period.end}</h2>
       <small>Compared with {period.previousStart} – {period.previousEnd}</small></div>
     <div className="rq-metrics">
@@ -237,13 +240,15 @@ function ReportView({ data, tab, select, selection, clear, unfiltered }: {
     </>}
     {tab === "Time & effort" && <>
       {summary}
-      <DailyChart data={data} time select={select} />
-      <div className="rq-grid">
-        <TimeBars title="Hours by project" data={data} label={(_, issue) => issue.project} select={select} />
-        <TimeBars title="Hours by activity" data={data} label={t => t.activity} select={select} />
-        <TimeBars title="Hours by source" data={data} label={t => t.source} select={select} />
-        <TimeBars title="Hours by author" data={data} label={t => t.author || "No author"} select={select} />
-      </div>
+      {!data.activityError && <>
+        <DailyChart data={data} time select={select} />
+        <div className="rq-grid">
+          <TimeBars title="Hours by project" data={data} label={(_, issue) => issue.project} select={select} />
+          <TimeBars title="Hours by activity" data={data} label={t => t.activity} select={select} />
+          <TimeBars title="Hours by source" data={data} label={t => t.source} select={select} />
+          <TimeBars title="Hours by author" data={data} label={t => t.author || "No author"} select={select} />
+        </div>
+      </>}
       <section className="card rq-panel">
         <h2>Open issue estimates · All dates</h2>
         <p>Lifetime hours on {estimated.length} estimated issues. <button className="rq-link" onClick={() => select("Over estimate", over)}>{over.length} over estimate</button></p>
@@ -257,9 +262,9 @@ function ReportView({ data, tab, select, selection, clear, unfiltered }: {
     </>}
     {tab === "Activity" && <>
       {summary}
-      <DailyChart data={data} select={select} />
+      {!data.activityError && <DailyChart data={data} select={select} />}
       {selection && queue}
-      <ActivityFeed data={data} />
+      {!data.activityError && <ActivityFeed data={data} />}
     </>}
   </>;
 }

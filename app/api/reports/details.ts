@@ -1,8 +1,9 @@
 import type { Prisma } from "@/src/generated/prisma/client";
 import { prisma } from "@/src/lib/db";
-import { formatReportDateOnly as day, formatUtcReportDateOnly as utcDay, reportDayDifference, reportIssueDates, reportTimeRange } from "@/src/lib/report-date-window";
+import { reportDayDifference, reportEntryDay, reportIssueDates, reportPeriod } from "@/src/lib/report-date-window";
 import { isBlockedStatus, isDoneStatus, isInProgressStatus } from "@/src/lib/report-status";
 
+const issueLimit = 10_000;
 const activityLimit = 10_000;
 const limitMessage = "More than 10,000 journal updates or time entries. Choose a shorter period or narrow the issue filters.";
 
@@ -39,24 +40,52 @@ function deadline(days: number | null) {
   return days <= 14 ? "Due in 4–14 days" : "Due in 15+ days";
 }
 
-export async function getReportDetails(userId: string, where: Prisma.IssueWhereInput, start: Date, end: Date, formatter: Intl.DateTimeFormat) {
-  // Compare calendar days, even when the local UTC offset changes between windows.
-  const today = formatter.format(new Date());
-  const startKey = day(start);
-  const endKey = day(end);
+function journalFields(details: Prisma.JsonValue, names: Map<string, string>) {
+  if (!Array.isArray(details)) return [];
+  return details.flatMap(field => {
+    if (!field || typeof field !== "object" || !("name" in field) || typeof field.name !== "string") return [];
+    const name = field.name;
+    switch (field.property) {
+      case "cf": return [names.get(name) ?? "custom field #" + name];
+      case "attachment": return ["attachment"];
+      case "relation": return ["relation (" + name.replaceAll("_", " ") + ")"];
+      case "attr":
+      case undefined: return [name.replace(/_id$/, "").replaceAll("_", " ")];
+      default: return ["issue field"];
+    }
+  });
+}
+
+export async function getReportDetails(
+  userId: string, where: Prisma.IssueWhereInput, start: Date, period: ReturnType<typeof reportPeriod>,
+  formatter: Intl.DateTimeFormat, today: string,
+) {
+  const { startKey, endKey, journalRange, timeWhere } = period;
   const length = reportDayDifference(endKey, startKey) + 1;
   if (length > 365) throw new Error("Choose an activity period of 365 days or fewer.");
   const previous = new Date(start);
   previous.setDate(previous.getDate() - length);
   const previousEnd = new Date(start.getTime() - 1);
+  const prior = reportPeriod(previous, previousEnd, formatter);
   const rows = await prisma.issue.findMany({
     where,
+    take: issueLimit + 1,
     select: {
-      id: true, redmineIssueId: true, localIssueNumber: true, subject: true, projectName: true,
+      customFieldsJson: true, id: true, redmineIssueId: true, localIssueNumber: true, subject: true, projectName: true,
       statusName: true, priority: true, assignedToName: true, parentIssueLabel: true, parentIssueId: true,
       updatedOnRemote: true, dueDate: true, doneRatio: true, estimatedHours: true, spentHours: true,
     },
   });
+  if (rows.length > issueLimit) throw new Error("More than 10,000 issues. Filter by project, assignee or issue number.");
+  const names = new Map<string, string>();
+  for (const { customFieldsJson } of rows) {
+    if (!Array.isArray(customFieldsJson)) continue;
+    for (const field of customFieldsJson) {
+      if (field && typeof field === "object" && "id" in field && typeof field.name === "string" && field.name.trim()) {
+        names.set(String(field.id), field.name.trim());
+      }
+    }
+  }
   const lifetime = await localLifetimeHours(userId, where);
   const issues = rows.map(row => {
     const open = !isDoneStatus(row.statusName);
@@ -74,47 +103,47 @@ export async function getReportDetails(userId: string, where: Prisma.IssueWhereI
   });
 
   const journals = await prisma.issueJournal.findMany({
-    where: { issue: where, createdOnRemote: { gte: start, lte: end } },
+    where: { issue: where, createdOnRemote: journalRange },
     select: { id: true, issueId: true, author: true, notes: true, createdOnRemote: true, detailsJson: true },
     take: activityLimit + 1,
     orderBy: { createdOnRemote: "desc" },
   });
-  if (journals.length > activityLimit) throw new Error(limitMessage);
+  const dates = { start: startKey, end: endKey, previousStart: prior.startKey, previousEnd: prior.endKey };
+  const overflow = { userId, today, issues, activityError: limitMessage, journals: [], entries: [],
+    period: { ...dates, hours: 0, entries: 0, updates: 0 } };
+  if (journals.length > activityLimit) return overflow;
   const entries = await prisma.timeEntry.findMany({
-    where: { userId, issue: where, spentOn: reportTimeRange(start, end) },
+    where: { userId, issue: where, ...timeWhere },
     select: { id: true, issueId: true, redmineTimeEntryId: true, hours: true, activityName: true, authorName: true, source: true, spentOn: true, comments: true },
     take: activityLimit + 1,
     orderBy: { spentOn: "desc" },
   });
-  if (entries.length > activityLimit) throw new Error(limitMessage);
+  if (entries.length > activityLimit) return overflow;
   const priorJournals = await prisma.issueJournal.count({
-    where: { issue: where, createdOnRemote: { gte: previous, lt: start } },
+    where: { issue: where, createdOnRemote: { gte: prior.journalRange.gte, lt: journalRange.gte } },
   });
   const priorTime = await prisma.timeEntry.aggregate({
-    where: { userId, issue: where, spentOn: reportTimeRange(previous, previousEnd) },
+    where: { userId, issue: where, ...prior.timeWhere },
     _sum: { hours: true }, _count: { id: true },
   });
 
   return {
-    userId, today, issues,
-    period: { start: startKey, end: endKey, previousStart: day(previous), previousEnd: day(previousEnd),
+    userId, today, issues, activityError: null,
+    period: { ...dates,
       hours: priorTime._sum.hours ?? 0, entries: priorTime._count.id,
       updates: priorJournals },
     journals: journals.map(j => {
       const notes = j.notes?.trim() || "";
-      const fields = Array.isArray(j.detailsJson) ? j.detailsJson.flatMap(field => {
-        if (!field || typeof field !== "object" || !("name" in field) || typeof field.name !== "string") return [];
-        return [field.name.replace(/_id$/, "").replaceAll("_", " ")];
-      }) : [];
+      const fields = journalFields(j.detailsJson, names);
       const hasComment = Boolean(notes) && !isGeneratedNote(notes, j.author);
       const hasChange = !hasComment || fields.length > 0;
       const kind = !hasComment ? "Change" : hasChange ? "Comment + Change" : "Comment";
       const summary = fields.length ? "Changed " + fields.join(", ") : "";
-      return { id: j.id, issueId: j.issueId, author: j.author, notes: [summary, notes].filter(Boolean).join(" · "), date: day(j.createdOnRemote),
+      return { id: j.id, issueId: j.issueId, author: j.author, notes: [summary, notes].filter(Boolean).join(" · "), date: formatter.format(j.createdOnRemote),
         at: j.createdOnRemote.toISOString(), kind, hasComment, hasChange };
     }),
     entries: entries.map(t => ({
-      id: t.id, issueId: t.issueId, author: t.authorName?.trim() || null, date: utcDay(t.spentOn),
+      id: t.id, issueId: t.issueId, author: t.authorName?.trim() || null, date: reportEntryDay(t, formatter),
       hours: t.hours, activity: t.activityName || "Unspecified", notes: t.comments || "",
       source: t.source === "wakatime" ? "WakaTime" : t.source || (t.redmineTimeEntryId != null ? "Redmine" : "Unspecified"),
     })),

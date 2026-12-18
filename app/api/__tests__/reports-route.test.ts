@@ -89,9 +89,13 @@ describe("/api/reports day buckets", () => {
 
     expect(response.status).toBe(200);
     expect.soft(mockTimeEntryGroupBy).toHaveBeenCalledWith(expect.objectContaining({
-      by: ["spentOn"],
+      by: ["spentOn", "source"],
       where: expect.objectContaining({
-        spentOn: { gte: spentOn, lt: new Date("2026-12-01") },
+        OR: [
+          { spentOn: { gte: new Date("2026-11-30T05:00:00Z"), lt: new Date("2026-12-01T05:00:00Z"), not: new Date("2026-12-01") } },
+          { spentOn, OR: [{ source: null }, { source: { not: "calendar" } }] },
+          { spentOn: new Date("2026-12-01"), source: "calendar" },
+        ],
       }),
     }));
     expect(mockJournalGroupBy).toHaveBeenCalledWith(expect.objectContaining({
@@ -158,7 +162,7 @@ it("scopes both periods to the same owner, keeps all entries and labels changes"
   mockTimeEntryFindMany.mockResolvedValueOnce(Array.from({ length: 24 }, (_, id) => ({
     id: String(id), issueId: "i", spentOn: date, source: "wakatime", hours: 0.25,
   })));
-  const res = await GET(new Request("http://localhost/api/reports?detail=1&from=2026-12-01&to=2026-12-02"));
+  const res = await GET(new Request("http://localhost/api/reports?detail=1&timeZone=UTC&from=2026-12-01&to=2026-12-02"));
   const data = await res.json();
   expect(data.journals.map((item: { kind: string }) => item.kind)).toEqual(["Comment", "Change", "Change"]);
   expect(data.journals[2].notes).toContain("status");
@@ -197,13 +201,14 @@ it("checks interactive window and activity limits without returning partial tota
   expect((await request("2026-12-31")).status).toBe(200);
   mockTimeEntryFindMany.mockResolvedValueOnce(Array(10001).fill({ spentOn: new Date() }));
   const response = await request("2026-01-01");
-  expect(response.status).toBe(400);
-  expect((await response.json()).error).toMatch(/shorter/i);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ activityError: expect.stringMatching(/shorter/i), entries: [], journals: [] });
   expect(mockTimeEntryFindMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 10001 }));
   const { prisma } = await import("@/src/lib/db");
   vi.mocked(prisma.issueJournal.findMany).mockResolvedValueOnce(Array(10001).fill({}));
   const tooManyJournals = await request("2026-01-01");
-  expect((await tooManyJournals.json()).error).toMatch(/shorter/i);
+  expect(tooManyJournals.status).toBe(200);
+  expect(await tooManyJournals.json()).toMatchObject({ activityError: expect.stringMatching(/shorter/i), entries: [], journals: [] });
   expect(prisma.issueJournal.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 10001 }));
 });
 
@@ -298,4 +303,98 @@ it("distinguishes floating point noise from real overruns in the summary", async
   vi.mocked(prisma.issue.findMany).mockResolvedValueOnce(rows as never);
   const summary = await (await GET(new Request("http://localhost/api/reports"))).json();
   expect(summary.stats.overspentOpenIssues).toBe(1);
+});
+
+it("aligns daily keys, current and previous periods with the requested zone across midnight", async () => {
+  vi.stubEnv("TZ", "UTC");
+  vi.useFakeTimers();
+  try {
+    const { prisma } = await import("@/src/lib/db");
+    const { GET } = await import("@/app/api/reports/route");
+    const at = new Date("2026-12-09T22:30:00Z");
+    vi.setSystemTime(at);
+    vi.mocked(prisma.issueJournal.findMany).mockResolvedValueOnce([{ createdOnRemote: at }] as never);
+    mockTimeEntryFindMany.mockResolvedValueOnce([{ spentOn: at }]);
+    const data = await (await GET(new Request("http://localhost/api/reports?detail=1&days=1&timeZone=Africa%2FNairobi"))).json();
+    expect(data.period).toMatchObject({ start: "2026-12-10", end: "2026-12-10", previousStart: "2026-12-09", previousEnd: "2026-12-09" });
+    expect(data.journals[0].date).toBe("2026-12-10");
+    expect(data.entries[0].date).toBe("2026-12-10");
+    const gte = new Date("2026-12-09T21:00:00Z");
+    const lt = new Date("2026-12-10T21:00:00Z");
+    expect(mockTimeEntryFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ spentOn: { gte, lt } }),
+    }));
+    expect(prisma.issueJournal.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ createdOnRemote: { gte, lte: new Date(lt.getTime() - 1) } }),
+    }));
+    expect(prisma.issueJournal.count).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ createdOnRemote: { gte: new Date("2026-12-08T21:00:00Z"), lt: gte } }),
+    }));
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("ranks nullable breakdowns by row count before truncation", async () => {
+  const { prisma } = await import("@/src/lib/db");
+  const { GET } = await import("@/app/api/reports/route");
+  await GET(new Request("http://localhost/api/reports"));
+  for (const field of ["priority", "tracker", "categoryName", "projectName", "assignedToName"]) {
+    expect(prisma.issue.groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      by: [field], _count: { id: true }, orderBy: { _count: { id: "desc" } },
+    }));
+  }
+});
+
+it("bounds issue retrieval and asks for narrower filters instead of partial backlog totals", async () => {
+  const { prisma } = await import("@/src/lib/db");
+  const { GET } = await import("@/app/api/reports/route");
+  vi.mocked(prisma.issue.findMany).mockResolvedValueOnce(Array(10001).fill({}));
+  const response = await GET(new Request("http://localhost/api/reports?detail=1"));
+  expect(response.status).toBe(400);
+  expect((await response.json()).error).toMatch(/10,000 issues/);
+  expect(prisma.issue.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 10001 }));
+});
+
+it("labels journal details using cached custom field names and property-specific descriptions", async () => {
+  const { prisma } = await import("@/src/lib/db");
+  const { GET } = await import("@/app/api/reports/route");
+  vi.mocked(prisma.issue.findMany).mockResolvedValueOnce([{ id: "i", statusName: "New", updatedOnRemote: new Date(),
+    customFieldsJson: [{ id: 12, name: "Customer", value: "private" }] }] as never);
+  vi.mocked(prisma.issueJournal.findMany).mockResolvedValueOnce([{ issueId: "i", createdOnRemote: new Date(), detailsJson: [
+    { property: "cf", name: "12" }, { property: "cf", name: "13" }, { property: "attachment", name: "345" },
+    { property: "relation", name: "relates" }, { property: "attr", name: "assigned_to_id" },
+  ] }] as never);
+  const data = await (await GET(new Request("http://localhost/api/reports?detail=1"))).json();
+  expect(data.journals[0].notes).toBe("Changed Customer, custom field #13, attachment, relation (relates), assigned to");
+  expect(JSON.stringify(data)).not.toContain("private");
+});
+
+it("distinguishes timestamped meetings from date-only imports at UTC midnight on a DST day", async () => {
+  const { GET } = await import("@/app/api/reports/route");
+  const first = new Date("2026-03-08");
+  const next = new Date("2026-03-09");
+  mockTimeEntryFindMany.mockResolvedValueOnce([
+    { source: "wakatime", spentOn: first }, { source: "calendar", spentOn: next },
+  ]);
+  const url = "http://localhost/api/reports?timeZone=America%2FNew_York&detail=1&from=2026-03-08&to=2026-03-08";
+  const data = await (await GET(new Request(url))).json();
+  expect(data.entries.map((entry: { date: string }) => entry.date)).toEqual(["2026-03-08", "2026-03-08"]);
+  expect(mockTimeEntryFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ OR: [
+      { spentOn: { gte: new Date("2026-03-08T05:00Z"), lt: new Date("2026-03-09T04:00Z"), not: next } },
+      { spentOn: first, OR: [{ source: null }, { source: { not: "calendar" } }] },
+      { spentOn: next, source: "calendar" },
+    ] }),
+  }));
+});
+
+it("rounds daily hours after combining source groups on the same report date", async () => {
+  const { GET } = await import("@/app/api/reports/route");
+  mockTimeEntryGroupBy.mockResolvedValueOnce(["wakatime", null].map(source => ({
+    spentOn: new Date("2026-03-08"), source, _sum: { hours: 0.04 },
+  })));
+  const res = await GET(new Request("http://localhost/api/reports?from=2026-03-08&to=2026-03-08"));
+  expect((await res.json()).trends.timeDaySeries).toEqual([{ key: "2026-03-08", value: 0.1 }]);
 });

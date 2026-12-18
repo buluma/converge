@@ -1,4 +1,4 @@
-import { calendarDay } from "./calendar-day";
+import { calendarDay } from "@/src/lib/calendar-day";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -62,12 +62,44 @@ export function reportDayDifference(later: string, earlier: string) {
   return (Date.parse(later) - Date.parse(earlier)) / DAY_MS;
 }
 
-// Date-only imports use midnight, while calendar and manual entries carry timestamps.
-export function reportTimeRange(start: Date, end: Date) {
-  const gte = new Date(formatReportDateOnly(start));
-  const lt = new Date(formatReportDateOnly(end));
-  lt.setUTCDate(lt.getUTCDate() + 1);
-  return { gte, lt };
+// Find the first instant of a calendar day in the requested zone. Looking up
+// each boundary independently also handles short days and midnight transitions.
+function firstInstant(key: string, formatter: Intl.DateTimeFormat) {
+  const midnight = Date.parse(key);
+  let low = midnight - DAY_MS;
+  let high = midnight + DAY_MS;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (formatter.format(mid) < key) low = mid + 1;
+    else high = mid;
+  }
+  return new Date(low);
+}
+
+export function reportPeriod(start: Date, end: Date, formatter: Intl.DateTimeFormat) {
+  const startKey = formatReportDateOnly(start);
+  const endKey = formatReportDateOnly(end);
+  const nextKey = formatUtcReportDateOnly(new Date(Date.parse(endKey) + DAY_MS));
+  const gte = firstInstant(startKey, formatter);
+  const lt = firstInstant(nextKey, formatter);
+  const journalRange = { gte, lte: new Date(lt.getTime() - 1) };
+
+  // Date-only imports are stored at UTC midnight. West of UTC that instant
+  // precedes local midnight, so include the first date and omit the next one.
+  const firstDate = new Date(startKey);
+  const nextDate = new Date(nextKey);
+  const spentOn = lt > nextDate ? { gte, lt, not: nextDate } : { gte, lt };
+  // Meetings always represent instants, including those starting at midnight UTC.
+  const timeWhere = gte > firstDate || lt > nextDate ? { OR: [
+    { spentOn },
+    ...(gte > firstDate ? [{ spentOn: firstDate, OR: [{ source: null }, { source: { not: "calendar" } }] }] : []),
+    ...(lt > nextDate ? [{ spentOn: nextDate, source: "calendar" }] : []),
+  ] } : { spentOn };
+  return { startKey, endKey, journalRange, timeWhere };
+}
+
+export function reportEntryDay(entry: { spentOn: Date; source: string | null }, formatter: Intl.DateTimeFormat) {
+  return entry.source === "calendar" ? formatter.format(entry.spentOn) : calendarDay(entry.spentOn, formatter)!;
 }
 
 export function reportIssueDates(
