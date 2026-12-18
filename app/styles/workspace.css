@@ -54,7 +54,7 @@
 .dashboard :is(.hero-actions, .window-toggle) :is(button, a):hover:not(:disabled) {
   border-color: var(--accent);
 }
-.dashboard :is(button.secondary-button, .window-btn, .filter-toggle, .view-toggle-btn, .auto-refresh-toggle):hover:not(:disabled),
+.dashboard :is(button.secondary-button, .window-btn, .filter-toggle, .view-toggle-btn, .auto-refresh-toggle):hover:not(:disabled):not(.active),
 .dashboard .hero-actions a.secondary-button:hover {
   background: var(--surface-3);
 }

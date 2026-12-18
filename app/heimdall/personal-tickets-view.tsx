@@ -111,7 +111,16 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
     try {
       const form = new FormData();
       const targets = editor?.ticket ? [editor.ticket] : [...rows, ...selected];
-      const versions = "ids" in command ? Object.fromEntries(targets.filter(row => command.ids.includes(row.id)).map(row => [row.id, row.updatedAt])) : undefined;
+      let versions: Record<string, string> | undefined;
+      if ("ids" in command) {
+        versions = {};
+        // A refresh can advance the row, while logging time can advance the selection first.
+        for (const row of targets) {
+          if (!command.ids.includes(row.id)) continue;
+          const previous = versions[row.id];
+          if (!previous || Date.parse(row.updatedAt) > Date.parse(previous)) versions[row.id] = row.updatedAt;
+        }
+      }
       form.set("command", JSON.stringify({ ...command, versions, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
       if (file) form.set("file", file);
       const response = await fetch("/api/issues/local/workspace", { method: "POST", body: form });

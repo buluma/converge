@@ -2378,7 +2378,7 @@ kbd {
     var(--bg);
 }
 
-/* Dashboard card surfaces are defined in workspace.css. Keep status
+/* Dark dashboard card surfaces are defined in workspace.css. Keep status
    tints on their individual components. */
 
 /* [data-theme="dark"] .report-list-row,

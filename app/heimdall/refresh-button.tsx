@@ -64,19 +64,6 @@ export function RefreshButton() {
         className={busy ? "refresh-button loading" : "refresh-button"}
         onClick={handleRefresh}
         disabled={busy}
-        style={{
-          padding: "0.45rem 1rem",
-          border: "1px solid var(--accent, #e63946)",
-          borderRadius: "6px",
-          cursor: busy ? "not-allowed" : "pointer",
-          fontSize: "0.85rem",
-          fontWeight: 500,
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "0.4rem",
-          transition: "all 0.15s ease",
-          opacity: busy ? 0.8 : 1,
-        }}
       >
         {busy ? "⟳ Fetching & Importing…" : "⟳ Refresh Logs"}
       </button>
