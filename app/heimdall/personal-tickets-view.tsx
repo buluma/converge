@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { useI18n } from "@/src/components/I18nProvider";
 import { CommandPalette } from "@/src/components/dashboard/CommandPalette";
 import { useToast } from "@/src/components/ToastProvider";
@@ -26,7 +25,6 @@ type Editor = { ticket?: Ticket; related?: Ticket[]; parent?: string; initialSub
 
 export function PersonalTicketsView({ initial, userId, initialNow }: { initial: TicketPage; userId: string; initialNow: number }) {
   const { t } = useI18n();
-  const router = useRouter();
   const toast = useToast();
   const { pageSize, setPageSize } = usePageSize(20);
   const scope = "personal." + userId + ".";
@@ -43,7 +41,6 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
   const [quick, setQuick] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [refreshing, transition] = useTransition();
   const [commands, setCommands] = useState(false);
   const [summary, setSummary] = useState("");
   const [thinking, setThinking] = useState(false);
@@ -58,7 +55,7 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
     setPage("1");
     setOffsets([0, 0, 0]);
   };
-  const { data, loading, failed, retry } = useTicketPage(initial, initialNow, {
+  const { data, loading, failed, retry, reload } = useTicketPage(initial, initialNow, {
     filters, today, timeZone, layout, page: Math.max(1, Number(pageNumber) || 1), pageSize,
     offsets: layout === "List" ? undefined : offsets, monthOffset: layout === "Calendar" ? monthOffset : undefined,
   });
@@ -67,7 +64,7 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
     counts: data.counts, offsets, pageSize,
     move: (lane: number, offset: number) => setOffsets(prev => prev.map((value, i) => i === lane ? offset : value)),
   };
-  const busy = saving || refreshing || opening;
+  const busy = saving || loading || opening;
   const selection = selected.map(row => row.id);
   const view = (name: View) => update({ view: filters.view === name ? "All" : name });
   const open = async (ticket: Ticket) => {
@@ -136,7 +133,7 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
       if (!response.ok) throw new Error(data.error || "Could not save");
       toast.success(data.localIssueNumber ? "Created L-" + data.localIssueNumber : "Tickets updated");
       select([]);
-      transition(() => router.refresh());
+      reload();
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save");
@@ -244,6 +241,7 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
           select(current => current.map(row => row.id === id ? { ...row, updatedAt } : row));
           setEditor(current => current?.ticket && current.ticket.id === id
             ? { ...current, ticket: { ...current.ticket, updatedAt } } : current);
+          reload();
         }}
         busy={busy} error={error} save={save} close={() => { setEditor(undefined); setError(""); }} open={open} subtask={subtask} />}
     </>

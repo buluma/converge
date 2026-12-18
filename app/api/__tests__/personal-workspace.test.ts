@@ -283,9 +283,10 @@ it("sorts blank priorities as Normal in both list loaders", async () => {
   const low = await create("Rank low");
   await db.issue.update({ where: { id: blank }, data: { priority: "" } });
   await db.issue.update({ where: { id: low }, data: { priority: "Low" } });
-  for (const rowsOnly of [false, true]) {
+  // All is paged in SQL with or without the overview; Open is filtered in memory.
+  for (const [rowsOnly, view] of [[false, "All"], [true, "All"], [false, "Open"]] as const) {
     const page = await loadPersonalTickets("owner", {
-      rowsOnly, filters: { ...defaults, search: "Rank ", sort: "Priority" },
+      rowsOnly, filters: { ...defaults, view, search: "Rank ", sort: "Priority" },
       page: 1, pageSize: 20, today: "2026-12-17", timeZone: "UTC",
     });
     expect(page.rows.map(row => row.id)).toEqual([blank, low]);
@@ -299,4 +300,48 @@ it("renders an empty retryable dashboard on statement timeout", async () => {
     const dashboard = await PersonalTicketsDashboard();
     expect(dashboard?.props.initial).toMatchObject({ rows: [], timedOut: true });
   } finally { read.mockRestore(); }
+});
+
+it("builds the list overview from aggregates and active tickets with the full scan's results", async () => {
+  const { loadPersonalTickets } = await import("@/app/personal-tickets/queries");
+  const { defaults } = await import("@/app/personal-tickets/tickets");
+  const day = (value: string) => new Date(value + "T00:00:00Z");
+  const fixtures = [
+    { subject: "Stats archived", dueDate: day("2026-12-17"), plan: { archived: true, tags: "archived-only", reminder: "2026-12-01" } },
+    { subject: "Stats snoozed", dueDate: day("2026-12-10"), plan: { snooze: "2026-12-30", reminder: "2026-12-01" } },
+    { subject: "Stats awake", plan: { snooze: "2026-12-17", reminder: "" } },
+    { subject: "Stats shipped", statusName: "Shipped", dueDate: day("2026-12-01"),
+      allowedStatusesJson: [{ id: 1, name: "New", isClosed: false }, { id: 2, name: "Shipped", isClosed: true }] },
+    { subject: "Stats due today", priority: "", tracker: "", dueDate: day("2026-12-17"), plan: { tags: "b, a", reminder: "2026-12-17", pinned: true } },
+    { subject: "Stats overdue", statusName: "In Progress", dueDate: day("2026-12-16"), plan: { tags: "a,c" } },
+    { subject: "Stats mirrored", redmineIssueId: 990001, dueDate: day("2026-12-15") },
+  ];
+  for (const { plan, ...issue } of fixtures) {
+    await db.issue.create({ data: {
+      userId: "owner", source: "local", statusName: "New", statusId: 1, updatedOnRemote: new Date(), ...issue,
+      ...(plan ? { personalPlan: { create: plan } } : {}),
+    } });
+  }
+  const request = { page: 1, pageSize: 20, today: "2026-12-17", timeZone: "Africa/Nairobi" };
+  const reads = vi.spyOn(db.issue, "findMany");
+  let paged;
+  try {
+    paged = await loadPersonalTickets("owner", { ...request, filters: defaults });
+    expect(reads.mock.calls.some(([args]) => args?.take === 250)).toBe(false);
+  } finally { reads.mockRestore(); }
+  // Open is filtered in memory, so it still takes the full scan.
+  const scanned = await loadPersonalTickets("owner", { ...request, filters: { ...defaults, view: "Open" } });
+  for (const key of ["count", "counts", "choices", "metrics", "briefIds", "zoneSensitive"] as const) {
+    expect(paged[key], key).toEqual(scanned[key]);
+  }
+  expect(paged.reminders.map(row => row.id)).toEqual(scanned.reminders.map(row => row.id));
+  expect(paged.reminders.map(row => row.subject)).toEqual(["Stats due today"]);
+  expect(paged.choices.tags).toEqual(expect.arrayContaining(["archived-only", "b", "a", "c"]));
+  // The mirrored ticket counts as overdue but stays out of the brief.
+  expect(paged.metrics).toMatchObject({ Today: 1, Overdue: 2, "In Progress": 1 });
+  const mirrored = await db.issue.findFirstOrThrow({ where: { subject: "Stats mirrored" } });
+  const pinned = await db.issue.findFirstOrThrow({ where: { subject: "Stats due today" } });
+  expect(paged.briefIds).not.toContain(mirrored.id);
+  expect(paged.briefIds[0]).toBe(pinned.id);
+  expect(paged.metrics.Completed).toBeGreaterThanOrEqual(1);
 });
