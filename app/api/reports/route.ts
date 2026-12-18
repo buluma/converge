@@ -1,33 +1,20 @@
-import { Prisma } from "@/src/generated/prisma/client";
+import type { Prisma } from "@/src/generated/prisma/client";
 import { prisma } from "@/src/lib/db";
+import { personalTimeZoneSchema } from "@/src/lib/schemas";
+import { isOverEstimate } from "@/src/lib/report-hours";
 import { requireRedmineClient } from "@/src/lib/auth";
 import {
-  endOfReportDay,
   formatReportDateOnly,
-  formatUtcReportDateOnly,
   getEffectiveReportDateWindow,
   parseReportDateOnly,
+  reportEntryDay,
+  reportIssueDates,
+  reportPeriod,
   startOfReportDay,
 } from "@/src/lib/report-date-window";
 
-function normalizeStatus(status: string): string {
-  return status.trim().toLowerCase();
-}
-
-function isDoneStatus(status: string): boolean {
-  const s = normalizeStatus(status);
-  return s.includes("closed") || s.includes("resolved") || s.includes("success") || s.includes("done");
-}
-
-function isBlockedStatus(status: string): boolean {
-  const s = normalizeStatus(status);
-  return s.includes("blocked") || s.includes("hold") || s.includes("pause") || s.includes("waiting");
-}
-
-function isInProgressStatus(status: string): boolean {
-  const s = normalizeStatus(status);
-  return s.includes("progress") || s.includes("review") || s.includes("testing") || s.includes("redev");
-}
+import { isDoneStatus, isBlockedStatus, isInProgressStatus } from "@/src/lib/report-status";
+import { getReportDetails, localLifetimeHours } from "@/app/api/reports/details";
 
 function parseDays(value: string | null): number {
   const parsed = Number.parseInt(value ?? "30", 10);
@@ -51,12 +38,6 @@ function buildDaySeries(rawEntries: { day: string; value: number }[], windowStar
     cursor.setDate(cursor.getDate() + 1);
   }
   return out;
-}
-
-function toUtcReportDate(date: Date): Date {
-  const utcDate = new Date(0);
-  utcDate.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
-  return utcDate;
 }
 
 function parseAssignees(value: string | null): string[] {
@@ -98,20 +79,31 @@ export async function GET(request: Request) {
       return Response.json({ error: "Invalid date filter. Expected YYYY-MM-DD." }, { status: 400 });
     }
 
-    const { start: windowStart, end: windowEnd } = getEffectiveReportDateWindow(days, fromDate, toDate);
+    const zone = personalTimeZoneSchema.safeParse(searchParams.get("timeZone") ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (!zone.success) return Response.json({ error: "Invalid time zone." }, { status: 400 });
+    const formatter = new Intl.DateTimeFormat("sv-SE", { timeZone: zone.data });
+    const today = formatter.format(new Date());
+    const { start: windowStart, end: windowEnd } = getEffectiveReportDateWindow(days, fromDate, toDate, parseReportDateOnly(today)!);
 
     if (windowStart.getTime() > windowEnd.getTime()) {
       return Response.json({ error: "Invalid date range. 'from' must be before or equal to 'to'." }, { status: 400 });
     }
 
+    const period = reportPeriod(windowStart, windowEnd, formatter);
+    const { journalRange, timeWhere } = period;
+    const detail = searchParams.get("detail") === "1";
+    const project = searchParams.get("project")?.trim();
     const issueWhere: Prisma.IssueWhereInput = {
       userId: user.id,
       ...(issueId ? { redmineIssueId: issueId } : {}),
-      ...(fromDate || toDate
+      ...(project === "No project"
+        ? { AND: [{ OR: [{ projectName: null }, { projectName: "" }, { projectName: project }] }] }
+        : project ? { projectName: project } : {}),
+      ...(!detail && (fromDate || toDate)
         ? {
             updatedOnRemote: {
-              ...(fromDate ? { gte: startOfReportDay(fromDate) } : {}),
-              ...(toDate ? { lte: endOfReportDay(toDate) } : {}),
+              ...(fromDate ? { gte: journalRange.gte } : {}),
+              ...(toDate ? { lte: journalRange.lte } : {}),
             },
           }
         : {}),
@@ -135,13 +127,14 @@ export async function GET(request: Request) {
       });
     }
 
-    // Time entries store calendar dates at UTC midnight.
+    // The interactive report compares activity for the same current issue cohort.
+    if (detail) {
+      return Response.json(await getReportDetails(user.id, issueWhere, windowStart, period, formatter, today));
+    }
+
     const timeEntryWhere: Prisma.TimeEntryWhereInput = {
       issue: issueWhere,
-      spentOn: {
-        gte: toUtcReportDate(windowStart),
-        lte: toUtcReportDate(windowEnd),
-      },
+      ...timeWhere,
     };
 
     // Run heavy report queries in sequence to avoid connection-pool starvation under load.
@@ -154,32 +147,32 @@ export async function GET(request: Request) {
     const priorityDist = await prisma.issue.groupBy({
       by: ["priority"],
       where: issueWhere,
-      _count: { priority: true },
-      orderBy: { _count: { priority: "desc" } },
+      _count: { id: true },
+      orderBy: { _count: { id: "desc" } },
     });
     const trackerDist = await prisma.issue.groupBy({
       by: ["tracker"],
       where: issueWhere,
-      _count: { tracker: true },
-      orderBy: { _count: { tracker: "desc" } },
+      _count: { id: true },
+      orderBy: { _count: { id: "desc" } },
     });
     const categoryDist = await prisma.issue.groupBy({
       by: ["categoryName"],
       where: issueWhere,
-      _count: { categoryName: true },
-      orderBy: { _count: { categoryName: "desc" } },
+      _count: { id: true },
+      orderBy: { _count: { id: "desc" } },
     });
     const projectDist = await prisma.issue.groupBy({
       by: ["projectName"],
       where: issueWhere,
-      _count: { projectName: true },
-      orderBy: { _count: { projectName: "desc" } },
+      _count: { id: true },
+      orderBy: { _count: { id: "desc" } },
     });
     const assigneeDist = await prisma.issue.groupBy({
       by: ["assignedToName"],
       where: issueWhere,
-      _count: { assignedToName: true },
-      orderBy: { _count: { assignedToName: "desc" } },
+      _count: { id: true },
+      orderBy: { _count: { id: "desc" } },
     });
     const totalIssues = await prisma.issue.count({ where: issueWhere });
     const totalWithDueDate = await prisma.issue.count({
@@ -188,27 +181,16 @@ export async function GET(request: Request) {
         dueDate: { not: null },
       },
     });
-    const overdueByParent = await prisma.issue.findMany({
-      where: {
-        ...issueWhere,
-        dueDate: { lte: new Date() },
-        statusName: { notIn: ["Closed", "Resolved", "Success"] },
-      },
-      select: { parentIssueLabel: true },
-    });
     const journalsByDay = await prisma.issueJournal.groupBy({
       by: ["createdOnRemote"],
       where: {
         issue: issueWhere,
-        createdOnRemote: {
-          gte: windowStart,
-          lte: windowEnd,
-        },
+        createdOnRemote: journalRange,
       },
       _count: { id: true },
     });
     const timeEntriesByDay = await prisma.timeEntry.groupBy({
-      by: ["spentOn"],
+      by: ["spentOn", "source"],
       where: timeEntryWhere,
       _sum: { hours: true },
       _count: { id: true },
@@ -235,10 +217,7 @@ export async function GET(request: Request) {
     const recentJournals = await prisma.issueJournal.findMany({
       where: {
         issue: issueWhere,
-        createdOnRemote: {
-          gte: windowStart,
-          lte: windowEnd,
-        },
+        createdOnRemote: journalRange,
       },
       orderBy: { createdOnRemote: "desc" },
       take: 20,
@@ -260,13 +239,16 @@ export async function GET(request: Request) {
         activityName: true,
         authorName: true,
         spentOn: true,
+        source: true,
         issue: { select: { redmineIssueId: true, subject: true } },
       },
     });
     const issueHealthRows = await prisma.issue.findMany({
       where: issueWhere,
       select: {
+        id: true,
         statusName: true,
+        parentIssueLabel: true,
         dueDate: true,
         updatedOnRemote: true,
         doneRatio: true,
@@ -276,47 +258,19 @@ export async function GET(request: Request) {
       },
     });
 
-    // Build parent label map
-    const parentLabels = new Map<number, string>();
-    if (overdueByParent.length > 0) {
-      const parentIds = overdueByParent
-        .map(i => i.parentIssueLabel)
-        .filter((l): l is string => l != null && typeof l === "string")
-        .map(l => parseInt(l.replace("#", ""), 10))
-        .filter(n => !isNaN(n));
-
-      if (parentIds.length > 0) {
-        const parents = await prisma.issue.findMany({
-          where: { redmineIssueId: { in: parentIds } },
-          select: { redmineIssueId: true, subject: true },
-        });
-        for (const p of parents) {
-          if (p.redmineIssueId) {
-            parentLabels.set(p.redmineIssueId, p.subject);
-          }
-        }
-      }
-    }
-
+    const lifetime = await localLifetimeHours(user.id, issueWhere);
     const overdueByParentMap = new Map<string, number>();
-    for (const issue of overdueByParent) {
-      const label = issue.parentIssueLabel || "No parent";
-      overdueByParentMap.set(label, (overdueByParentMap.get(label) ?? 0) + 1);
-    }
 
     // Helper: group by day
     const journalDayEntries = journalsByDay.map(j => ({
-      day: formatReportDateOnly(j.createdOnRemote),
+      day: formatter.format(j.createdOnRemote),
       value: j._count.id,
     }));
 
     const timeDayEntries = timeEntriesByDay.map(t => ({
-      day: formatUtcReportDateOnly(t.spentOn),
-      value: Number((t._sum.hours ?? 0).toFixed(1)),
+      day: reportEntryDay(t, formatter),
+      value: t._sum.hours ?? 0,
     }));
-
-    const today = new Date();
-    const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
 
     const dueBuckets = new Map<string, number>([
       ["Overdue", 0],
@@ -328,12 +282,13 @@ export async function GET(request: Request) {
 
     const agingBuckets = new Map<string, number>([
       ["Activity < 7d", 0],
-      ["Activity 7-30d", 0],
-      ["Activity 31-90d", 0],
+      ["Activity 7-29d", 0],
+      ["Activity 30-90d", 0],
       ["Activity > 90d", 0],
     ]);
 
     const progressBuckets = new Map<string, number>([
+      ["Not recorded", 0],
       ["0%", 0],
       ["1-39%", 0],
       ["40-79%", 0],
@@ -359,66 +314,70 @@ export async function GET(request: Request) {
       const done = isDoneStatus(issue.statusName);
       const blocked = isBlockedStatus(issue.statusName);
       const inProgress = isInProgressStatus(issue.statusName);
-      const doneRatio = issue.doneRatio ?? 0;
+      const doneRatio = issue.doneRatio;
 
       if (done) closedIssues += 1;
       else openIssues += 1;
 
-      if (doneRatio === 0) progressBuckets.set("0%", (progressBuckets.get("0%") ?? 0) + 1);
+      if (doneRatio == null) progressBuckets.set("Not recorded", (progressBuckets.get("Not recorded") ?? 0) + 1);
+      else if (doneRatio === 0) progressBuckets.set("0%", (progressBuckets.get("0%") ?? 0) + 1);
       else if (doneRatio < 40) progressBuckets.set("1-39%", (progressBuckets.get("1-39%") ?? 0) + 1);
       else if (doneRatio < 80) progressBuckets.set("40-79%", (progressBuckets.get("40-79%") ?? 0) + 1);
       else if (doneRatio < 100) progressBuckets.set("80-99%", (progressBuckets.get("80-99%") ?? 0) + 1);
       else progressBuckets.set("100%", (progressBuckets.get("100%") ?? 0) + 1);
 
-      if (!issue.dueDate) {
+      if (done) continue;
+      const { days: diffDays, age: staleDays } = reportIssueDates(issue, today, formatter);
+      const spent = lifetime.get(issue.id) ?? issue.spentHours ?? 0;
+      if (diffDays === null) {
         dueBuckets.set("No due date", (dueBuckets.get("No due date") ?? 0) + 1);
       } else {
-        const due = new Date(issue.dueDate.getFullYear(), issue.dueDate.getMonth(), issue.dueDate.getDate());
-        const diffDays = Math.floor((due.getTime() - dayStart.getTime()) / (24 * 60 * 60 * 1000));
         if (diffDays < 0) dueBuckets.set("Overdue", (dueBuckets.get("Overdue") ?? 0) + 1);
         else if (diffDays <= 3) dueBuckets.set("Due 0-3d", (dueBuckets.get("Due 0-3d") ?? 0) + 1);
         else if (diffDays <= 14) dueBuckets.set("Due 4-14d", (dueBuckets.get("Due 4-14d") ?? 0) + 1);
         else dueBuckets.set("Due 15d+", (dueBuckets.get("Due 15d+") ?? 0) + 1);
       }
 
-      const activityAt = issue.updatedOnRemote;
-      const staleDays = Math.floor((dayStart.getTime() - new Date(activityAt).getTime()) / (24 * 60 * 60 * 1000));
       if (staleDays < 7) agingBuckets.set("Activity < 7d", (agingBuckets.get("Activity < 7d") ?? 0) + 1);
-      else if (staleDays <= 30) agingBuckets.set("Activity 7-30d", (agingBuckets.get("Activity 7-30d") ?? 0) + 1);
-      else if (staleDays <= 90) agingBuckets.set("Activity 31-90d", (agingBuckets.get("Activity 31-90d") ?? 0) + 1);
+      else if (staleDays < 30) agingBuckets.set("Activity 7-29d", (agingBuckets.get("Activity 7-29d") ?? 0) + 1);
+      else if (staleDays <= 90) agingBuckets.set("Activity 30-90d", (agingBuckets.get("Activity 30-90d") ?? 0) + 1);
       else agingBuckets.set("Activity > 90d", (agingBuckets.get("Activity > 90d") ?? 0) + 1);
 
-      if (!done) {
-        if (blocked) blockedOpenIssues += 1;
-        if (inProgress) inProgressOpenIssues += 1;
-        if (!issue.assignedToName || issue.assignedToName.trim().length === 0 || issue.assignedToName === "Nobody") {
-          unassignedOpenIssues += 1;
-        }
-        if (issue.dueDate && issue.dueDate < dayStart) overdueOpenIssues += 1;
-        if (staleDays >= 7) staleOpenIssues7d += 1;
-        if (staleDays >= 30) staleOpenIssues30d += 1;
+      if (blocked) blockedOpenIssues += 1;
+      if (inProgress) inProgressOpenIssues += 1;
+      if (!issue.assignedToName || issue.assignedToName.trim().length === 0 || issue.assignedToName === "Nobody") {
+        unassignedOpenIssues += 1;
+      }
+      if (diffDays !== null && diffDays < 0) {
+        overdueOpenIssues += 1;
+        const label = issue.parentIssueLabel || "No parent";
+        overdueByParentMap.set(label, (overdueByParentMap.get(label) ?? 0) + 1);
+      }
+      if (staleDays >= 7) staleOpenIssues7d += 1;
+      if (staleDays >= 30) staleOpenIssues30d += 1;
 
+      if (doneRatio != null) {
         doneRatioSumOpen += doneRatio;
         openWithDoneRatio += 1;
+      }
 
-        if ((issue.estimatedHours ?? 0) > 0) estimatedOpenIssues += 1;
-        if ((issue.spentHours ?? 0) > 0) spentOpenIssues += 1;
-        if ((issue.estimatedHours ?? 0) > 0 && (issue.spentHours ?? 0) > (issue.estimatedHours ?? 0)) {
-          overspentOpenIssues += 1;
-        }
+      if ((issue.estimatedHours ?? 0) > 0) estimatedOpenIssues += 1;
+      if (spent > 0) spentOpenIssues += 1;
+      if (isOverEstimate(spent, issue.estimatedHours)) {
+        overspentOpenIssues += 1;
       }
     }
 
     return Response.json({
       aggregates: {
         byStatus: statusDist.map(s => ({ name: s.statusName, count: s._count.statusName })),
-        byPriority: priorityDist.map(p => ({ name: p.priority || "Unset", count: p._count.priority })),
-        byTracker: trackerDist.map(t => ({ name: t.tracker || "Unknown", count: t._count.tracker })),
+        byPriority: priorityDist.map(p => ({ name: p.priority || "Unset", count: p._count.id })),
+        byTracker: trackerDist.map(t => ({ name: t.tracker || "Unknown", count: t._count.id })),
         byCategory: categoryDist
           .slice(0, 10)
-          .map(c => ({ name: c.categoryName || "Uncategorized", count: c._count.categoryName })),
-        byProject: projectDist.slice(0, 10).map(p => ({ name: p.projectName || "Unknown", count: p._count.projectName })),
-        byAssignee: assigneeDist.slice(0, 10).map(a => ({ name: a.assignedToName || "Unassigned", count: a._count.assignedToName })),
+          .map(c => ({ name: c.categoryName || "Uncategorized", count: c._count.id })),
+        byProject: projectDist.slice(0, 10).map(p => ({ name: p.projectName || "Unknown", count: p._count.id })),
+        byAssignee: assigneeDist.slice(0, 10).map(a => ({ name: a.assignedToName || "Unassigned", count: a._count.id })),
       },
       stats: {
         totalIssues,
@@ -444,7 +403,8 @@ export async function GET(request: Request) {
       },
       trends: {
         journalDaySeries: buildDaySeries(journalDayEntries, windowStart, windowEnd),
-        timeDaySeries: buildDaySeries(timeDayEntries, windowStart, windowEnd),
+        timeDaySeries: buildDaySeries(timeDayEntries, windowStart, windowEnd)
+          .map(point => ({ ...point, value: Number(point.value.toFixed(1)) })),
         byActivity: timeEntriesByActivity.slice(0, 8).map(a => ({
           name: a.activityName || "Unknown",
           hours: Number((a._sum.hours ?? 0).toFixed(1)),
@@ -475,7 +435,7 @@ export async function GET(request: Request) {
           hours: t.hours,
           activityName: t.activityName,
           authorName: t.authorName,
-          spentOn: t.spentOn.toISOString().slice(0, 10),
+          spentOn: reportEntryDay(t, formatter),
         })),
       },
     });
