@@ -5,15 +5,20 @@ import { PersonalTicketsView } from "@/app/heimdall/personal-tickets-view";
 import { useTicketPage } from "../use-ticket-page";
 import { ticketPage, type PageRequest } from "../pages";
 import { defaults, type Ticket } from "../tickets";
+import { readTickets } from "../read";
+
+// Page reads that rebuild the overview rather than reuse it.
+const overviewReads = () => vi.mocked(readTickets).mock.calls
+  .map(([input]) => input as object).filter((input): input is PageRequest => "filters" in input && !(input as PageRequest).rowsOnly);
 
 const refresh = vi.fn();
 let mountedRows: Ticket[];
 vi.mock("../read", () => ({
-  readTickets: async (input: PageRequest | { ticket: string } | { parents: string }) => {
+  readTickets: vi.fn(async (input: PageRequest | { ticket: string } | { parents: string }) => {
     if ("parents" in input) return rows.slice(0, 20);
     if ("ticket" in input) return { ticket: rows.find(row => row.id === input.ticket), related: [] };
     return ticketPage(mountedRows, input);
-  },
+  }),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 vi.mock("@/src/components/ToastProvider", () => ({ useToast: () => ({ success: vi.fn() }) }));
@@ -70,7 +75,8 @@ it("sends local creation through the drawer and refreshes after success", async 
   fireEvent.click(screen.getByText("+ New ticket"));
   fireEvent.change(screen.getByLabelText("Subject", { selector: "input" }), { target: { value: "Check backups" } });
   fireEvent.click(screen.getByText("Create ticket"));
-  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await waitFor(() => expect(overviewReads()).toHaveLength(1));
+  expect(refresh).not.toHaveBeenCalled();
   const form = fetcher.mock.calls[0][1].body as FormData;
   expect(JSON.parse(String(form.get("command")))).toMatchObject({ action: "create", changes: { subject: "Check backups", priority: "Normal" } });
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -84,7 +90,7 @@ it("only sends changed fields when editing an imported ticket", async () => {
   await screen.findByText("No changes yet.");
   fireEvent.change(screen.getByLabelText("Tags"), { target: { value: "urgent" } });
   fireEvent.click(screen.getByText("Save changes"));
-  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await waitFor(() => expect(overviewReads()).toHaveLength(1));
   const form = fetcher.mock.calls[1][1].body as FormData;
   expect(JSON.parse(String(form.get("command"))).versions).toEqual({ "ticket-1": rows[1].updatedAt });
   expect(JSON.parse(String(form.get("command"))).changes).toEqual({ plan: { tags: "urgent" } });
@@ -166,9 +172,10 @@ it("uses the refreshed row version when archiving a previously selected ticket",
     <PersonalTicketsView initial={initial} userId="refreshed" initialNow={Date.now() + 1} />
   </main></I18nProvider>);
   await screen.findByText("Refreshed ticket");
+  const before = overviewReads().length;
   fireEvent.change(screen.getByLabelText("Bulk action"), { target: { value: "Archive" } });
   fireEvent.click(screen.getByText("Apply"));
-  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await waitFor(() => expect(overviewReads()).toHaveLength(before + 1));
   const form = fetcher.mock.calls[0][1].body as FormData;
   expect(JSON.parse(String(form.get("command"))).versions).toEqual({ "ticket-2": updatedAt });
 });
@@ -185,11 +192,12 @@ it("uses the time entry version when archiving a previously selected ticket", as
   await screen.findByText("No changes yet.");
   fireEvent.change(screen.getByLabelText("Hours"), { target: { value: "1" } });
   fireEvent.click(screen.getByText("Log time"));
-  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await waitFor(() => expect(overviewReads()).toHaveLength(1));
   fireEvent.click(screen.getByText("Close"));
   fireEvent.change(screen.getByLabelText("Bulk action"), { target: { value: "Archive" } });
   fireEvent.click(screen.getByText("Apply"));
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(overviewReads()).toHaveLength(2));
+  expect(refresh).not.toHaveBeenCalled();
   const form = fetcher.mock.calls.find(([url]) => url.endsWith("/workspace"))![1].body as FormData;
   expect(JSON.parse(String(form.get("command"))).versions).toEqual({ "ticket-2": updatedAt });
 });
@@ -199,9 +207,26 @@ it("prefers Closed over Resolved for row completion", async () => {
   vi.stubGlobal("fetch", fetcher);
   mount("complete");
   fireEvent.click(screen.getByLabelText("Complete L-208"));
-  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await waitFor(() => expect(overviewReads()).toHaveLength(1));
   const form = fetcher.mock.calls[0][1].body as FormData;
   expect(JSON.parse(String(form.get("command"))).changes.statusName).toBe("Closed");
+});
+
+it("reads the filtered page once after a save instead of refreshing the server render too", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ count: 1 })));
+  mount("reload");
+  const settled = () => waitFor(() => expect(document.querySelector(".pt-results")).toHaveAttribute("aria-busy", "false"));
+  fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+  await waitFor(() => expect(readTickets).toHaveBeenCalled());
+  await settled();
+  vi.mocked(readTickets).mockClear();
+  fireEvent.click(screen.getByLabelText("Complete L-209"));
+  await waitFor(() => expect(readTickets).toHaveBeenCalled());
+  await settled();
+  expect(vi.mocked(readTickets).mock.calls.map(([input]) => input)).toEqual([
+    expect.objectContaining({ rowsOnly: false, filters: expect.objectContaining({ view: "Inbox" }) }),
+  ]);
+  expect(refresh).not.toHaveBeenCalled();
 });
 
 it("windows due dates with a week of padding across year boundaries", () => {

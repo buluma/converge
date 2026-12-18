@@ -1,9 +1,9 @@
 import { toIssueView } from "@/src/lib/issue-shape";
 import { Prisma } from "@/src/generated/prisma/client";
 import { prisma } from "@/src/lib/db";
-import { calendarDay, catalogClosure, isMail, sender, threadKey, type Ticket } from "./tickets";
+import { calendarDay, catalogClosure, defaults, filterTickets, isMail, matchesView, sender, threadKey, type Ticket } from "./tickets";
 import { listIds, searchPattern } from "./list-query";
-import { ticketPage, type PageRequest, type TicketPage, type ListRows } from "./pages";
+import { metrics, ticketPage, type PageRequest, type TicketPage, type ListRows } from "./pages";
 
 function isLegacyPrismaIssueShapeError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -63,7 +63,12 @@ function serialize({ personalPlan, allowedStatusesJson, ...issue }: Summary, tim
   };
 }
 
-async function loadListRows(userId: string, request: PageRequest): Promise<ListRows | null> {
+// calendarDay preserves UTC midnight dates in every time zone.
+function zoneSensitive(items: Pick<Summary, "startDate" | "dueDate">[]) {
+  return items.some(item => [item.startDate, item.dueDate].some(date => date && date.getTime() % 86400000 !== 0));
+}
+
+async function loadListRows(userId: string, request: PageRequest): Promise<(ListRows & { zoneSensitive: boolean }) | null> {
   const page = await listIds(userId, request);
   if (!page) return null;
   const { ids, ...pagination } = page;
@@ -91,20 +96,57 @@ async function loadListRows(userId: string, request: PageRequest): Promise<ListR
     }
     for (const row of mail) replies[row.id] = counts.get(threadKey(row.subject)) ?? 0;
   }
-  return { ...pagination, rows, replies, children: children.map(row => serialize(row, request.timeZone)) };
+  return {
+    ...pagination, rows, replies, children: children.map(row => serialize(row, request.timeZone)),
+    zoneSensitive: zoneSensitive([...items, ...children]),
+  };
+}
+
+// The rest of the overview for an SQL-paged list. Counts and filter choices are
+// aggregates; metrics, reminders and the brief only ever include unarchived,
+// awake tickets, so only those are loaded and run through the shared filters.
+async function overviewStats(userId: string, { today, timeZone }: PageRequest) {
+  const where = { userId, source: "local" };
+  // Choices keep the order of first appearance, as when every ticket was loaded.
+  const first = { _min: { id: "asc" as const } };
+  const [count, statuses, priorities, trackers, tags, items] = await Promise.all([
+    prisma.issue.count({ where }),
+    prisma.issue.groupBy({ by: ["statusName"], where, orderBy: first }),
+    prisma.issue.groupBy({ by: ["priority"], where, orderBy: first }),
+    prisma.issue.groupBy({ by: ["tracker"], where, orderBy: first }),
+    prisma.personalPlan.groupBy({ by: ["tags"], where: { issue: where }, orderBy: { _min: { issueId: "asc" } } }),
+    prisma.issue.findMany({
+      where: { ...where, OR: [
+        { personalPlan: { is: null } },
+        { personalPlan: { archived: false, OR: [{ snooze: null }, { snooze: { lte: today } }] } },
+      ] },
+      select: summary, orderBy: { id: "asc" },
+    }),
+  ]);
+  const active = items.map(item => serialize(item, timeZone));
+  return {
+    count, counts: [0, 0, 0], zoneSensitive: zoneSensitive(items),
+    choices: {
+      statuses: statuses.map(row => row.statusName),
+      priorities: [...new Set(priorities.map(row => row.priority || "Normal"))],
+      trackers: [...new Set(trackers.map(row => row.tracker || "Ticket"))],
+      tags: [...new Set(tags.flatMap(row => row.tags.split(",").map(tag => tag.trim())))],
+    },
+    metrics: Object.fromEntries(metrics.map(name => [name, active.filter(row => matchesView(row, name, today)).length])),
+    reminders: active.filter(row => row.plan.reminder && row.plan.reminder <= today && matchesView(row, "Open", today)),
+    briefIds: filterTickets(active, { ...defaults, view: "Open", sort: "Due date" }, today)
+      .filter(row => !row.redmineIssueId).slice(0, 50).map(row => row.id),
+  };
 }
 
 async function overview(userId: string, request: PageRequest) {
   const issues: Ticket[] = [];
   let after = "";
-  let zoneSensitive = false;
+  let sensitive = false;
   for (;;) {
     const items = await batch(userId, after);
-    for (const item of items) {
-      // calendarDay preserves UTC midnight dates in every time zone.
-      zoneSensitive ||= [item.startDate, item.dueDate].some(date => date && date.getTime() % 86400000 !== 0);
-      issues.push(serialize(item, request.timeZone));
-    }
+    sensitive ||= zoneSensitive(items);
+    for (const item of items) issues.push(serialize(item, request.timeZone));
     if (items.length < 250) break;
     after = items[items.length - 1].id;
   }
@@ -113,17 +155,24 @@ async function overview(userId: string, request: PageRequest) {
     SELECT "id" FROM "Issue" WHERE "userId" = ${userId}
       AND LOWER("description") LIKE ${searchPattern(search)} ESCAPE '!'
   ` : [];
-  return { ...ticketPage(issues, request, new Set(hits.map(row => row.id))), zoneSensitive };
+  return { ...ticketPage(issues, request, new Set(hits.map(row => row.id))), zoneSensitive: sensitive };
 }
 
 export function loadPersonalTickets(userId: string, request: PageRequest & { rowsOnly?: false }): Promise<TicketPage>;
 export function loadPersonalTickets(userId: string, request: PageRequest): Promise<TicketPage | ListRows>;
 export async function loadPersonalTickets(userId: string, request: PageRequest) {
   let result: TicketPage | ListRows | null = null;
-  if (request.rowsOnly) {
-    try { result = await loadListRows(userId, request); }
-    catch (error) { if (!isLegacyPrismaIssueShapeError(error)) throw error; }
-  }
+  try {
+    const list = await loadListRows(userId, request);
+    if (list && request.rowsOnly) {
+      // The client keeps its overview, including whether that depends on the time zone.
+      const { zoneSensitive: _, ...rows } = list;
+      result = rows;
+    } else if (list) {
+      const stats = await overviewStats(userId, request);
+      result = { ...list, ...stats, zoneSensitive: list.zoneSensitive || stats.zoneSensitive };
+    }
+  } catch (error) { if (!isLegacyPrismaIssueShapeError(error)) throw error; }
   result ??= await overview(userId, request);
   const mail = result.rows.filter(isMail);
   for (let i = 0; i < mail.length; i += 100) {

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 
 type Activity = {
   journals: { id: string; notes?: string; createdOnRemote: string; details: { name: string; new_value: string }[] }[];
@@ -7,7 +6,6 @@ type Activity = {
 };
 
 export function ActivityPanel({ id, version, onLogged }: { id: string; version: string; onLogged: (version: string) => void }) {
-  const router = useRouter();
   const [data, setData] = useState<Activity>();
   const [revision, refresh] = useState(0);
   const [error, setError] = useState("");
@@ -43,7 +41,6 @@ export function ActivityPanel({ id, version, onLogged }: { id: string; version: 
           onLogged((await response.json()).updatedAt);
           form.reset();
           refresh(n => n + 1);
-          router.refresh();
         } catch { setError("Could not log time"); }
         finally { setBusy(false); }
       }}>
