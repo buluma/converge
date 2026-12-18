@@ -9,6 +9,7 @@ import "./styles/reports-ai.css";
 import "./styles/issue-ui.css";
 import "./styles/theme-dark.css";
 import "./styles/queue.css";
+import "./styles/workspace.css";
 import { prisma } from "@/src/lib/db";
 import { ErrorLoggerProvider } from "@/src/components/ErrorLoggerProvider";
 import { OfflineBanner } from "@/src/components/OfflineBanner";

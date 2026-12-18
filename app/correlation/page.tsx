@@ -25,7 +25,7 @@ export default async function CorrelationPage() {
         <div className="hero-top">
           <div>
             <p className="kicker">CORRELATION</p>
-            <h1>⚡ Time Correlation</h1>
+            <h1>Time Correlation</h1>
             <p className="muted">
               Match WakaTime coding hours to personal tickets via GitHub repo links.
             </p>

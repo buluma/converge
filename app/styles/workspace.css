@@ -1,0 +1,80 @@
+/* Align application headers with the queue and leave room for the notification bell. */
+.dashboard:has(> .hero:not(.issue-hero)) {
+  margin-top: .75rem;
+  gap: .65rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.dashboard .hero:not(.issue-hero) {
+  padding: 0 3.4rem .65rem 0;
+  background: var(--bg);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+  transition: none;
+}
+.dashboard .hero:not(.issue-hero)::before,
+.dashboard .hero:not(.issue-hero)::after,
+.dashboard .hero-actions:empty { display: none; }
+.dashboard .hero:not(.issue-hero) :is(.kicker, h1, .muted) { animation: none; }
+.dashboard .hero:not(.issue-hero) h1 { font-size: 1.25rem; }
+.dashboard .hero:not(.issue-hero) .kicker { color: var(--accent); font-size: .68rem; margin-bottom: .15rem; }
+.dashboard .hero:not(.issue-hero) .muted { font-size: .78rem; margin-top: .15rem; }
+.dashboard .hero:not(.issue-hero) .hero-actions {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.dashboard .hero:not(.issue-hero) .hero-actions :is(button, .secondary-button),
+.dashboard .window-btn {
+  min-height: 2.1rem;
+  padding: .4rem .65rem;
+  font-size: .8rem;
+  font-weight: 500;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.dashboard .hero:not(.issue-hero) .hero-actions .active,
+.dashboard .window-btn.active,
+.dashboard .view-toggle-btn.active,
+.dashboard .filter-toggle.active {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.dashboard .hero .hero-actions .auto-refresh-toggle.active .toggle-indicator { background: var(--accent); box-shadow: none; }
+.dashboard :is(.hero-actions, .window-toggle) :is(button, a):hover { border-color: var(--accent); }
+
+[data-theme="dark"] .dashboard :is(.card, .stat-card, .health-card, .report-panel):not(.hero) {
+  background-color: var(--card);
+}
+.dashboard button.secondary-button {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+.dashboard :is(.filters-bar, .filters-form, .slack-search, .channel-selector) :is(input, select) {
+  background-color: var(--surface-2);
+}
+
+/* Inset the chevron by the same amount as the label. Keep native arrows in forced colors. */
+@media (forced-colors: none) {
+  :is(.dashboard, .app-nav) select:not([multiple]):not([size]) {
+    --select-inset: .65rem;
+    appearance: none;
+    padding-left: var(--select-inset);
+    padding-right: calc(var(--select-inset) + 1.25em);
+    background-image:
+      linear-gradient(45deg, transparent 40%, currentColor 42% 58%, transparent 60%),
+      linear-gradient(-45deg, transparent 40%, currentColor 42% 58%, transparent 60%);
+    background-size: .35em .35em;
+    background-position: right calc(var(--select-inset) + .35em) center, right var(--select-inset) center;
+    background-repeat: no-repeat;
+  }
+  .queue-dashboard :is(.status-cell, .pagination-bar, .pt-pages, .pt-results) select:not([multiple]):not([size]) {
+    --select-inset: .5rem;
+  }
+}
