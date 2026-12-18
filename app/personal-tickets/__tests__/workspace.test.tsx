@@ -201,6 +201,19 @@ it("retries the initial dashboard timeout and restores the overview", async () =
   expect(await screen.findByText("Weekly support 2")).toBeInTheDocument();
 });
 
+it("loads a changed request after the initial dashboard timeout without waiting for Retry", async () => {
+  mountedRows = rows.slice(0, 3);
+  const request = { filters: defaults, today: "2026-12-17", timeZone: "UTC", layout: "List", page: 1, pageSize: 20 };
+  const initial = { ...ticketPage([], request), timedOut: true };
+  const { result, rerender } = renderHook(({ filters }) =>
+    useTicketPage(initial, Date.parse("2026-12-17T12:00:00Z"), { ...request, filters }),
+  { initialProps: { filters: defaults } });
+  expect(result.current.failed).toBe(true);
+  rerender({ filters: { ...defaults, view: "Open" } });
+  expect(result.current.failed).toBe(false);
+  await waitFor(() => expect(result.current.data.rows.map(row => row.id)).toEqual(["ticket-0", "ticket-1", "ticket-2"]));
+});
+
 it("pages each lane independently and keeps exact counts", () => {
   const tickets = ["New", "In Progress", "Closed"].flatMap((statusName, index) =>
     rows.slice(index * 3, index * 3 + 3).map(row => ({ ...row, statusName })));

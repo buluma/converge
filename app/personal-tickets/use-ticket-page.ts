@@ -11,7 +11,8 @@ export function useTicketPage(initial: TicketPage, initialNow: number, request: 
     initialNow, attempt, error: false, data: initial, today: request.today, timeZone: request.timeZone,
     key: initialKey,
   });
-  const timedOut = initial.timedOut && attempt === 0;
+  // Only the unchanged initial request waits for Retry; any other request loads at once.
+  const timedOut = initial.timedOut && attempt === 0 && key === initialKey;
   const fromServer = timedOut || (key === initialKey && !initial.timedOut);
   const loading = !fromServer && (key !== response.key || initialNow !== response.initialNow || attempt !== response.attempt);
   useEffect(() => {
