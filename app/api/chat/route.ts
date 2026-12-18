@@ -259,6 +259,7 @@ Current session context:
         role: "assistant",
         content: result.content,
         model: result.model,
+        provider: result.provider,
         totalDuration: result.metrics?.totalDuration != null ? BigInt(result.metrics.totalDuration) : null,
       },
     });

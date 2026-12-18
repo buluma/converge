@@ -280,6 +280,7 @@ model AiSummary {
   issue              Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
   summary            String
   model              String
+  provider           String? // LLMProvider that produced it; NULL for rows saved before it was recorded
   confidence         Float?
   totalDuration      BigInt?
   loadDuration       BigInt?
@@ -303,6 +304,7 @@ model AiChatMessage {
   role               String // "user" or "assistant"
   content            String
   model              String?
+  provider           String? // LLMProvider that produced it; NULL for user messages and rows saved before it was recorded
   totalDuration      BigInt?
   loadDuration       BigInt?
   promptEvalCount    Int?

@@ -1286,6 +1286,13 @@ textarea {
   white-space: nowrap;
 }
 
+.summary-provider {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
 .summary-date {
   font-size: 0.75rem;
   color: var(--ink-soft);

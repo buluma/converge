@@ -170,7 +170,7 @@ export async function POST(request: Request) {
           return Response.json({
             ...cachedData,
             modelUsed: cached.model,
-            provider: cached.model?.includes("ollama") ? "ollama" : "unknown",
+            provider: cached.provider ?? (cached.model?.includes("ollama") ? "ollama" : "unknown"),
             usedFallback: true,
             cached: true,
             warning: `AI service unavailable. Showing cached summary from ${cached.updatedAt.toISOString()}.`,
@@ -213,6 +213,7 @@ export async function POST(request: Request) {
         data: {
           summary: summaryText,
           model: result.model,
+          provider: result.provider,
           totalDuration: toBigInt(result.total_duration),
           loadDuration: toBigInt(result.load_duration),
           promptEvalCount: result.prompt_eval_count ?? null,
@@ -229,6 +230,7 @@ export async function POST(request: Request) {
           issueId,
           summary: summaryText,
           model: result.model,
+          provider: result.provider,
           totalDuration: toBigInt(result.total_duration),
           loadDuration: toBigInt(result.load_duration),
           promptEvalCount: result.prompt_eval_count ?? null,

@@ -213,6 +213,7 @@ export async function POST(request: Request) {
           role: "assistant",
           content: result.content,
           model: result.model,
+          provider: result.provider,
           totalDuration: toBigInt(metrics?.totalDuration ?? null),
           loadDuration: toBigInt(metrics?.loadDuration ?? null),
           promptEvalCount: metrics?.promptEvalCount ?? null,

@@ -290,6 +290,10 @@
   flex-wrap: wrap;
 }
 
+.ai-model-provider {
+  font-weight: 700;
+}
+
 .ai-model-total {
   font-size: 0.78rem;
   font-weight: 800;

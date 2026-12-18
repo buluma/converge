@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useState, useMemo } from "react";
 import { issueDisplayId, issueRouteId } from "@/src/lib/issue-utils";
+import { formatProviderLabel } from "@/src/lib/llm-provider/labels";
 
 interface AiSummaryData {
   id: string;
   summary: string;
   model: string;
+  provider: string | null;
   updatedAt: Date;
   totalDuration: bigint | string | null;
   loadDuration: bigint | string | null;
@@ -142,7 +144,7 @@ function CopyButton({ summary }: { summary: string }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
-    const text = buildExportText([{ id: "", summary, model: "", updatedAt: new Date(), totalDuration: null, loadDuration: null, promptEvalCount: null, promptEvalDuration: null, evalCount: null, evalDuration: null, issue: { id: "", redmineIssueId: 0, localIssueNumber: null, redmineBaseUrl: "", subject: "", statusName: "", priority: null, projectName: null, assignedToName: null } }]);
+    const text = buildExportText([{ id: "", summary, model: "", provider: null, updatedAt: new Date(), totalDuration: null, loadDuration: null, promptEvalCount: null, promptEvalDuration: null, evalCount: null, evalDuration: null, issue: { id: "", redmineIssueId: 0, localIssueNumber: null, redmineBaseUrl: "", subject: "", statusName: "", priority: null, projectName: null, assignedToName: null } }]);
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -446,6 +448,9 @@ export function AiSummariesClient({ summaries }: { summaries: AiSummaryData[] })
                     <span className="summary-model">
                       {getProviderIcon(summary.model)} {summary.model}
                     </span>
+                    {summary.provider && (
+                      <span className="summary-provider">{formatProviderLabel(summary.provider)}</span>
+                    )}
                     <span className="summary-date">{formatDate(new Date(summary.updatedAt))}</span>
                   </div>
                 </div>
