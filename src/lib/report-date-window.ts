@@ -36,7 +36,8 @@ export function getEffectiveReportDateWindow(
   }
 
   const end = endOfReportDay(toDate ?? now);
-  const start = startOfReportDay(new Date(end.getTime() - (days - 1) * DAY_MS));
+  const start = startOfReportDay(end);
+  start.setDate(start.getDate() - days + 1);
   return { start, end };
 }
 
@@ -52,4 +53,27 @@ export function formatUtcReportDateOnly(date: Date): string {
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
   const day = String(date.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+// UTC date keys make day differences independent of local DST changes.
+export function reportDayDifference(later: string, earlier: string) {
+  return (Date.parse(later) - Date.parse(earlier)) / DAY_MS;
+}
+
+// Date-only imports use midnight, while calendar and manual entries carry timestamps.
+export function reportTimeRange(start: Date, end: Date) {
+  const gte = new Date(formatReportDateOnly(start));
+  const lt = new Date(formatReportDateOnly(end));
+  lt.setUTCDate(lt.getUTCDate() + 1);
+  return { gte, lt };
+}
+
+export function reportIssueDates(issue: { dueDate: Date | null; updatedOnRemote: Date }, today: string) {
+  const due = issue.dueDate ? formatUtcReportDateOnly(issue.dueDate) : null;
+  const updated = formatReportDateOnly(issue.updatedOnRemote);
+  return {
+    due, updated,
+    days: due ? reportDayDifference(due, today) : null,
+    age: reportDayDifference(today, updated),
+  };
 }

@@ -76,12 +76,14 @@ export function ActivityFeed({ data }: { data: ReportData }) {
   const issues = new Map(data.issues.map(issue => [issue.id, issue]));
   const events = [
     ...data.journals.map(j => ({ ...j, detail: j.notes || "Issue fields changed" })),
-    ...data.entries.map(t => ({ ...t, kind: "Time", at: t.date,
+    ...data.entries.map(t => ({ ...t, kind: "Time", hasComment: false, hasChange: false, at: t.date,
       detail: [t.hours + "h", t.activity, t.source, t.notes].filter(Boolean).join(" · ") })),
   ].sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
   const results = events.filter(event => {
     const issue = issues.get(event.issueId);
-    return issue && (filter === "All" || event.kind === filter) &&
+    const matchesType = filter === "All" || event.kind === filter ||
+      (filter === "Comment" && event.hasComment) || (filter === "Change" && event.hasChange);
+    return issue && matchesType &&
       [reference(issue), issue.subject, issue.project, event.author, event.detail, event.date]
         .join(" ").toLowerCase().includes(query.trim().toLowerCase());
   });

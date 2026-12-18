@@ -56,3 +56,16 @@ it("keeps every status accessible, sorts delivery rows, and isolates backlog his
   expect(fetchReport.mock.calls[1][0]).toContain("issueId=1");
   expect(localStorage.getItem("reports:backlog:sort-user")).toBe("2026-03-04=9");
 });
+
+it("finds a mixed journal under either activity filter without duplicating it", async () => {
+  const data = { issues: [{ id: "i", subject: "Example", project: "Ops", assignee: "Sam", status: "Closed", open: false }],
+    period: { start: "2026-03-02", end: "2026-03-02", hours: 0 }, entries: [],
+    journals: [{ id: "j", issueId: "i", kind: "Comment + Change", hasComment: true, hasChange: true, notes: "Reviewed", date: "2026-03-02" }] };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => data }));
+  render(<ReportsPage />);
+  fireEvent.click(await screen.findByText("Activity"));
+  for (const filter of ["All", "Comment", "Change"]) {
+    fireEvent.change(screen.getByLabelText("Activity type"), { target: { value: filter } });
+    expect(screen.getAllByText("Reviewed")).toHaveLength(1);
+  }
+});

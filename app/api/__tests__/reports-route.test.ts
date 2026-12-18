@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mockJournalGroupBy = vi.fn();
+const mockJournalGroupBy = vi.fn().mockResolvedValue([]);
 const mockTimeEntryFindMany = vi.fn().mockResolvedValue([]);
 const mockTimeEntryGroupBy = vi.fn().mockResolvedValue([]);
 
@@ -91,7 +91,7 @@ describe("/api/reports day buckets", () => {
     expect.soft(mockTimeEntryGroupBy).toHaveBeenCalledWith(expect.objectContaining({
       by: ["spentOn"],
       where: expect.objectContaining({
-        spentOn: { gte: spentOn, lte: spentOn },
+        spentOn: { gte: spentOn, lt: new Date("2026-12-01") },
       }),
     }));
     expect(mockJournalGroupBy).toHaveBeenCalledWith(expect.objectContaining({
@@ -165,7 +165,7 @@ it("scopes both periods to the same owner, keeps all entries and labels changes"
   expect(data.entries).toHaveLength(24);
   expect(data.entries[0]).toMatchObject({ source: "WakaTime", author: null, hours: 0.25 });
   expect(mockTimeEntryFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
-    where: { userId: "user-1", issue: { userId: "user-1" }, spentOn: { gte: new Date("2026-12-01"), lte: new Date("2026-12-02") } },
+    where: { userId: "user-1", issue: { userId: "user-1" }, spentOn: { gte: new Date("2026-12-01"), lt: new Date("2026-12-03") } },
   }));
   expect(prisma.timeEntry.aggregate).toHaveBeenLastCalledWith(expect.objectContaining({
     where: { userId: "user-1", issue: { userId: "user-1" }, spentOn: { gte: new Date("2026-11-29"), lt: new Date("2026-12-01") } },
@@ -188,4 +188,77 @@ it("keeps overdue parents and due buckets aligned with open issues in the summar
   expect(trends.dueBuckets).toContainEqual({ name: "Overdue", count: 1 });
   expect(trends.progressBuckets).toContainEqual({ name: "Not recorded", count: 1 });
   expect(trends.progressBuckets).toContainEqual({ name: "0%", count: 1 });
+});
+
+it("checks interactive window and activity limits without returning partial totals", async () => {
+  const { GET } = await import("@/app/api/reports/route");
+  const request = (to: string) => GET(new Request("http://localhost/api/reports?detail=1&from=2026-01-01&to=" + to));
+  expect((await request("2027-01-01")).status).toBe(400);
+  expect((await request("2026-12-31")).status).toBe(200);
+  mockTimeEntryFindMany.mockResolvedValueOnce(Array(10001).fill({ spentOn: new Date() }));
+  const response = await request("2026-01-01");
+  expect(response.status).toBe(400);
+  expect((await response.json()).error).toMatch(/shorter/i);
+  expect(mockTimeEntryFindMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 10001 }));
+  const { prisma } = await import("@/src/lib/db");
+  vi.mocked(prisma.issueJournal.findMany).mockResolvedValueOnce(Array(10001).fill({}));
+  const tooManyJournals = await request("2026-01-01");
+  expect((await tooManyJournals.json()).error).toMatch(/shorter/i);
+  expect(prisma.issueJournal.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 10001 }));
+});
+
+it("aggregates local lifetime hours and preserves explicit time sources over remote IDs", async () => {
+  const { prisma } = await import("@/src/lib/db");
+  const { GET } = await import("@/app/api/reports/route");
+  const issue = { id: "local", source: "local", redmineIssueId: null, statusName: "New",
+    updatedOnRemote: new Date(), estimatedHours: 3, spentHours: 0 };
+  const rows = [issue, { ...issue, id: "remote", source: "redmine", redmineIssueId: 5, spentHours: 10 }];
+  vi.mocked(prisma.issue.findMany).mockResolvedValueOnce(rows as never).mockResolvedValueOnce(rows as never);
+  const totals = [{ issueId: "local", _sum: { hours: 4 } }];
+  mockTimeEntryGroupBy.mockResolvedValueOnce(totals);
+  mockTimeEntryFindMany.mockResolvedValueOnce([null, "wakatime", "calendar"].map(source => ({
+    source, spentOn: new Date(), redmineTimeEntryId: 12,
+  })));
+  const data = await (await GET(new Request("http://localhost/api/reports?detail=1"))).json();
+  expect(data.issues.map((i: { spent: number }) => i.spent)).toEqual([4, 10]);
+  expect(mockTimeEntryGroupBy).toHaveBeenLastCalledWith(expect.objectContaining({
+    by: ["issueId"], where: { userId: "user-1", issue: { userId: "user-1", source: "local" } },
+  }));
+  expect(data.entries.map((t: { source: string }) => t.source)).toEqual(["Redmine", "WakaTime", "calendar"]);
+  mockTimeEntryGroupBy.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(totals);
+  const summary = await (await GET(new Request("http://localhost/api/reports"))).json();
+  expect(summary.stats.overspentOpenIssues).toBe(2);
+});
+
+it("preserves human notes with field changes and ordinary Updated or Merged prefixes", async () => {
+  const { prisma } = await import("@/src/lib/db");
+  const { GET } = await import("@/app/api/reports/route");
+  const journal = { id: "j", issueId: "i", createdOnRemote: new Date(), notes: "Updated the schedule" };
+  vi.mocked(prisma.issueJournal.findMany).mockResolvedValueOnce([
+    journal, { ...journal, notes: "Merged the fix" }, { ...journal, detailsJson: [{ name: "status_id" }] },
+    { ...journal, notes: "Merged into L-2" },
+  ] as never);
+  const data = await (await GET(new Request("http://localhost/api/reports?detail=1"))).json();
+  expect(data.journals.map((j: { kind: string }) => j.kind)).toEqual(["Comment", "Comment", "Comment + Change", "Change"]);
+  expect(data.journals[2]).toMatchObject({ hasComment: true, hasChange: true });
+});
+
+it("uses the same calendar dates for due and stale issues in both views across DST", async () => {
+  vi.stubEnv("TZ", "America/New_York");
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-03-20T16:00:00Z"));
+    const { prisma } = await import("@/src/lib/db");
+    const { GET } = await import("@/app/api/reports/route");
+    const rows = [{ statusName: "New", updatedOnRemote: new Date("2026-02-18T20:00:00Z"), dueDate: new Date("2026-03-20") }];
+    vi.mocked(prisma.issue.findMany).mockResolvedValueOnce(rows as never).mockResolvedValueOnce(rows as never);
+    const details = await (await GET(new Request("http://localhost/api/reports?detail=1"))).json();
+    const summary = await (await GET(new Request("http://localhost/api/reports"))).json();
+    expect(details.issues[0]).toMatchObject({ overdue: false, age: 30 });
+    expect(summary.stats).toMatchObject({ overdueOpenIssues: 0, staleOpenIssues30d: 1 });
+    expect(summary.trends.dueBuckets).toContainEqual({ name: "Due 0-3d", count: 1 });
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
 });

@@ -7,11 +7,13 @@ import {
   formatUtcReportDateOnly,
   getEffectiveReportDateWindow,
   parseReportDateOnly,
+  reportIssueDates,
+  reportTimeRange,
   startOfReportDay,
 } from "@/src/lib/report-date-window";
 
 import { isDoneStatus, isBlockedStatus, isInProgressStatus } from "@/src/lib/report-status";
-import { getReportDetails } from "./details";
+import { getReportDetails, localLifetimeHours } from "./details";
 
 function parseDays(value: string | null): number {
   const parsed = Number.parseInt(value ?? "30", 10);
@@ -35,12 +37,6 @@ function buildDaySeries(rawEntries: { day: string; value: number }[], windowStar
     cursor.setDate(cursor.getDate() + 1);
   }
   return out;
-}
-
-function toUtcReportDate(date: Date): Date {
-  const utcDate = new Date(0);
-  utcDate.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
-  return utcDate;
 }
 
 function parseAssignees(value: string | null): string[] {
@@ -129,13 +125,9 @@ export async function GET(request: Request) {
       return Response.json(await getReportDetails(user.id, issueWhere, windowStart, windowEnd));
     }
 
-    // Time entries store calendar dates at UTC midnight.
     const timeEntryWhere: Prisma.TimeEntryWhereInput = {
       issue: issueWhere,
-      spentOn: {
-        gte: toUtcReportDate(windowStart),
-        lte: toUtcReportDate(windowEnd),
-      },
+      spentOn: reportTimeRange(windowStart, windowEnd),
     };
 
     // Run heavy report queries in sequence to avoid connection-pool starvation under load.
@@ -252,6 +244,7 @@ export async function GET(request: Request) {
     const issueHealthRows = await prisma.issue.findMany({
       where: issueWhere,
       select: {
+        id: true,
         statusName: true,
         parentIssueLabel: true,
         dueDate: true,
@@ -263,6 +256,7 @@ export async function GET(request: Request) {
       },
     });
 
+    const lifetime = await localLifetimeHours(user.id, issueWhere);
     const overdueByParentMap = new Map<string, number>();
 
     // Helper: group by day
@@ -276,8 +270,7 @@ export async function GET(request: Request) {
       value: Number((t._sum.hours ?? 0).toFixed(1)),
     }));
 
-    const today = new Date();
-    const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const today = formatReportDateOnly(new Date());
 
     const dueBuckets = new Map<string, number>([
       ["Overdue", 0],
@@ -289,8 +282,8 @@ export async function GET(request: Request) {
 
     const agingBuckets = new Map<string, number>([
       ["Activity < 7d", 0],
-      ["Activity 7-30d", 0],
-      ["Activity 31-90d", 0],
+      ["Activity 7-29d", 0],
+      ["Activity 30-90d", 0],
       ["Activity > 90d", 0],
     ]);
 
@@ -334,22 +327,20 @@ export async function GET(request: Request) {
       else progressBuckets.set("100%", (progressBuckets.get("100%") ?? 0) + 1);
 
       if (done) continue;
-      if (!issue.dueDate) {
+      const { days: diffDays, age: staleDays } = reportIssueDates(issue, today);
+      const spent = lifetime.get(issue.id) ?? issue.spentHours ?? 0;
+      if (diffDays === null) {
         dueBuckets.set("No due date", (dueBuckets.get("No due date") ?? 0) + 1);
       } else {
-        const due = new Date(issue.dueDate.getFullYear(), issue.dueDate.getMonth(), issue.dueDate.getDate());
-        const diffDays = Math.floor((due.getTime() - dayStart.getTime()) / (24 * 60 * 60 * 1000));
         if (diffDays < 0) dueBuckets.set("Overdue", (dueBuckets.get("Overdue") ?? 0) + 1);
         else if (diffDays <= 3) dueBuckets.set("Due 0-3d", (dueBuckets.get("Due 0-3d") ?? 0) + 1);
         else if (diffDays <= 14) dueBuckets.set("Due 4-14d", (dueBuckets.get("Due 4-14d") ?? 0) + 1);
         else dueBuckets.set("Due 15d+", (dueBuckets.get("Due 15d+") ?? 0) + 1);
       }
 
-      const activityAt = issue.updatedOnRemote;
-      const staleDays = Math.floor((dayStart.getTime() - new Date(activityAt).getTime()) / (24 * 60 * 60 * 1000));
       if (staleDays < 7) agingBuckets.set("Activity < 7d", (agingBuckets.get("Activity < 7d") ?? 0) + 1);
-      else if (staleDays <= 30) agingBuckets.set("Activity 7-30d", (agingBuckets.get("Activity 7-30d") ?? 0) + 1);
-      else if (staleDays <= 90) agingBuckets.set("Activity 31-90d", (agingBuckets.get("Activity 31-90d") ?? 0) + 1);
+      else if (staleDays < 30) agingBuckets.set("Activity 7-29d", (agingBuckets.get("Activity 7-29d") ?? 0) + 1);
+      else if (staleDays <= 90) agingBuckets.set("Activity 30-90d", (agingBuckets.get("Activity 30-90d") ?? 0) + 1);
       else agingBuckets.set("Activity > 90d", (agingBuckets.get("Activity > 90d") ?? 0) + 1);
 
       if (blocked) blockedOpenIssues += 1;
@@ -357,7 +348,7 @@ export async function GET(request: Request) {
       if (!issue.assignedToName || issue.assignedToName.trim().length === 0 || issue.assignedToName === "Nobody") {
         unassignedOpenIssues += 1;
       }
-      if (issue.dueDate && issue.dueDate < dayStart) {
+      if (diffDays !== null && diffDays < 0) {
         overdueOpenIssues += 1;
         const label = issue.parentIssueLabel || "No parent";
         overdueByParentMap.set(label, (overdueByParentMap.get(label) ?? 0) + 1);
@@ -371,8 +362,8 @@ export async function GET(request: Request) {
       }
 
       if ((issue.estimatedHours ?? 0) > 0) estimatedOpenIssues += 1;
-      if ((issue.spentHours ?? 0) > 0) spentOpenIssues += 1;
-      if ((issue.estimatedHours ?? 0) > 0 && (issue.spentHours ?? 0) > (issue.estimatedHours ?? 0)) {
+      if (spent > 0) spentOpenIssues += 1;
+      if ((issue.estimatedHours ?? 0) > 0 && spent > (issue.estimatedHours ?? 0)) {
         overspentOpenIssues += 1;
       }
     }
