@@ -152,6 +152,26 @@ it("closes unchanged drafts without writing activity", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("uses the refreshed row version when archiving a previously selected ticket", async () => {
+  const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ count: 1 }));
+  vi.stubGlobal("fetch", fetcher);
+  const { rerender } = mount("refreshed");
+  fireEvent.click(screen.getByLabelText("Select L-208"));
+
+  const updatedAt = "2026-12-17T11:00:00.000Z";
+  mountedRows = mountedRows.map(row => row.id === "ticket-2" ? { ...row, updatedAt, subject: "Refreshed ticket" } : row);
+  const initial = ticketPage(mountedRows, { filters: defaults, today: "2026-12-17", timeZone: "UTC", page: 1, pageSize: 20 });
+  rerender(<I18nProvider><main className="dashboard queue-dashboard personal">
+    <PersonalTicketsView initial={initial} userId="refreshed" initialNow={Date.now() + 1} />
+  </main></I18nProvider>);
+  await screen.findByText("Refreshed ticket");
+  fireEvent.change(screen.getByLabelText("Bulk action"), { target: { value: "Archive" } });
+  fireEvent.click(screen.getByText("Apply"));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  const form = fetcher.mock.calls[0][1].body as FormData;
+  expect(JSON.parse(String(form.get("command"))).versions).toEqual({ "ticket-2": updatedAt });
+});
+
 it("uses the time entry version when archiving a previously selected ticket", async () => {
   const updatedAt = "2026-12-17T11:00:00.000Z";
   const fetcher = vi.fn(async (url: string, _init: RequestInit) => Response.json(
