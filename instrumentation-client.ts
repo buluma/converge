@@ -3,7 +3,12 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import { z } from "zod";
 import { getSentryDataCollection } from "@/src/lib/sentry-data-collection";
+
+// The page CSP has no 'unsafe-eval'. Zod otherwise probes Function("") before compiling fast parsers, which the
+// browser blocks and reports to Sentry on every page that parses; jitless skips the probe and keeps the regular parser.
+z.config({ jitless: true });
 
 const isProduction = process.env.NODE_ENV === "production";
 

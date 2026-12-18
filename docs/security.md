@@ -90,14 +90,14 @@ Each header comes from one layer, so a change goes in that layer:
 
 | Header | Sent by | Where |
 | ------ | ------- | ----- |
-| `Content-Security-Policy-Report-Only` | the app, per request | `proxy.ts`, built by `contentSecurityPolicy` in `src/lib/security-headers.ts` |
+| `Content-Security-Policy` (page policy) | the app, per request | `proxy.ts`, built by `contentSecurityPolicy` in `src/lib/security-headers.ts` |
 | `X-Content-Type-Options: nosniff` | the app, every route | `securityHeaders` in `src/lib/security-headers.ts`, applied in `next.config.ts` |
 | `X-Frame-Options: SAMEORIGIN` | the app, every route | same; not `DENY`, because attachment PDFs are previewed in a same-origin iframe |
 | `Referrer-Policy: strict-origin-when-cross-origin` | the app, every route | same |
 | `Content-Security-Policy` (sandbox) | the attachment route | its own strict policy for downloaded files |
-| `Strict-Transport-Security` | the reverse proxy | Caddy, where HTTPS ends (on heimdal: `max-age=86400`, to be raised to a year) |
+| `Strict-Transport-Security` | the reverse proxy | Caddy, where HTTPS ends (on heimdal: `max-age=31536000`, one year) |
 
-The CSP carries a fresh nonce on every page response. Next.js reads it from the request and adds it to its own scripts, and `app/layout.tsx` passes it to the theme script, so `script-src` is `'self' 'nonce-…' 'strict-dynamic'` with no `'unsafe-inline'`. `style-src` still allows `'unsafe-inline'`, because `style=""` attributes cannot carry a nonce. The policy is report-only for now, with reports going to Sentry through `report-uri`, and it is not sent on `/api/*` responses, so it never competes with the attachment route's enforced policy.
+The CSP carries a fresh nonce on every page response. Next.js reads it from the request and adds it to its own scripts, and `app/layout.tsx` passes it to the theme script, so `script-src` is `'self' 'nonce-…' 'strict-dynamic'` with no `'unsafe-inline'`. `style-src` still allows `'unsafe-inline'`, because `style=""` attributes cannot carry a nonce. The policy is enforced. It ran report-only first, and was switched on once Sentry showed it blocked nothing; violations still go to Sentry through `report-uri`. It is not sent on `/api/*` responses, so it never competes with the attachment route's own policy.
 
 ## External API (n8n/Zapier)
 
