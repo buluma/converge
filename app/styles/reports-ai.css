@@ -1369,6 +1369,8 @@
   right: 70px;
   bottom: 50%;
   transform: translateY(50%);
+  /* A fixed dark fill: the white text needs it in both themes. */
+  background: #1d2a3a;
   color: #fff;
   font-size: 0.78rem;
   padding: 0.35rem 0.6rem;
@@ -1387,7 +1389,7 @@
   transform: translateY(-50%) rotate(45deg);
   width: 10px;
   height: 10px;
-  background: var(--ink, #1d2a3a);
+  background: inherit;
 }
 
 @keyframes chat-fab-tour-in {
@@ -1408,6 +1410,9 @@
   max-width: calc(100vw - 2rem);
   height: 520px;
   max-height: calc(100vh - 3rem);
+  /* Floats over the issue page, so it must be opaque. */
+  background: var(--surface-1);
+  color: var(--ink);
   border-radius: 16px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
   display: flex;

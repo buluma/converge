@@ -874,6 +874,8 @@
 }
 
 .shortcut-modal {
+  background: var(--card);
+  color: var(--ink);
   border-radius: 12px;
   width: 90%;
   max-width: 600px;

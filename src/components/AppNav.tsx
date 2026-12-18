@@ -388,6 +388,8 @@ export function AppNav({ displayName }: { displayName?: string | null }) {
             padding: 0.5rem;
             border-right: none;
             border-top: 1px solid var(--border);
+            /* Page content scrolls under the bottom bar. */
+            background: var(--card);
           }
 
           .app-nav.collapsed {
