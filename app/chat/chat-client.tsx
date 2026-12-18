@@ -5,6 +5,7 @@ import { useI18n } from "@/src/components/I18nProvider";
 import type { Message } from "@/src/lib/assistant/history";
 import { Answer } from "./answer";
 import { ChatHeader } from "./chat-header";
+import { actionDeadline } from "@/src/lib/assistant/deadline";
 import { Composer } from "./composer";
 
 type Thread = { id: string; title: string };
@@ -129,13 +130,18 @@ export function ChatInterface({ initialMessages = [], initialThreads = [], initi
     if (busy) return;
     const replace = (value: Message) => setMessages(prev => prev.map(m => m.id === message.id ? value : m));
     setBusy(true); setError(""); setStatus("");
-    replace({ ...message, actionState: decision === "confirm" ? "executing" : "cancelling" });
+    replace({ ...message, actionState: decision === "confirm" ? "executing" : "cancelling",
+      expiresAt: actionDeadline().toISOString() });
     try {
       const response = await fetch("/api/chat/execute-tools", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: message.id, decision: decision === "edit" ? "cancel" : decision }),
       });
       const data = await response.json();
+      if (response.status === 409 && data.message) {
+        replace(data.message);
+        return;
+      }
       if (!response.ok) throw new Error(data.error);
       replace(data.message);
       if (decision === "edit") setInput(message.details?.actions?.map(a =>

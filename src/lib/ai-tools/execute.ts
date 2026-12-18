@@ -49,7 +49,7 @@ export async function executeTool(
       return { ...base, success: false, result: null, error: message };
     }
 
-    const result = await runTool(call.name, call.arguments, client, userId);
+    const result = await runTool(call.name, call.arguments, client, userId, call.localIssueId);
     logEvent('ai.tool.executed', { tool: call.name, success: true }, 'info');
     return { ...base, success: true, result };
   } catch (error) {
@@ -67,6 +67,7 @@ async function runTool(
   args: Record<string, unknown>,
   client: RedmineClient,
   userId: string,
+  localIssueId?: string,
 ): Promise<unknown> {
   switch (name) {
     case 'get_issue':
@@ -80,15 +81,15 @@ async function runTool(
     case 'get_time_summary':
       return handleGetTimeSummary(args, userId);
     case 'update_status':
-      return handleUpdateStatus(args, client, userId);
+      return handleUpdateStatus(args, client, userId, localIssueId);
     case 'log_time':
-      return handleLogTime(args, client, userId);
+      return handleLogTime(args, client, userId, localIssueId);
     case 'add_comment':
-      return handleAddComment(args, client, userId);
+      return handleAddComment(args, client, userId, localIssueId);
     case 'close_issue':
-      return handleCloseIssue(args, client, userId);
+      return handleCloseIssue(args, client, userId, localIssueId);
     case 'update_issue':
-      return handleUpdateIssue(args, client, userId);
+      return handleUpdateIssue(args, client, userId, localIssueId);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

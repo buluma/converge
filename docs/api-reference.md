@@ -371,7 +371,7 @@ Send the assistant message ID and either `confirm` or `cancel`. The old request 
 }
 ```
 
-The response contains the updated `message`. Check `actionState` and `details.activity` for individual outcomes, including partial failures. A conflict (409) can indicate a stale or previously claimed proposal. If the connection drops during execution, check the conversation and ticket before submitting another change.
+The response contains the updated `message`. Check `actionState` and `details.activity` for individual outcomes, including partial failures. Each write result identifies its action ID and ticket. A conflict (409) includes the current message when the proposal has expired or was already claimed. Executions still unresolved after ten minutes are displayed as unknown and cannot be replayed. If the connection drops during execution, check the conversation and ticket before submitting another change.
 
 ### DELETE /api/chat?thread=<id>
 

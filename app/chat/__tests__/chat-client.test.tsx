@@ -69,3 +69,24 @@ it('stops a streaming request and restores the question', async () => {
   await waitFor(() => expect(editor).toHaveValue('stop this'));
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('submits a typed ticket number unchanged unless an option was explicitly chosen', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ tickets: [{ redmineIssueId: 1234, subject: 'Different ticket' }] }))
+    .mockResolvedValueOnce(Response.json({ message: { content: 'sent' } }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<ChatInterface />);
+  const editor = screen.getByRole('textbox');
+  fireEvent.change(editor, { target: { value: 'Investigate #123' } });
+  await screen.findByRole('option');
+  fireEvent.keyDown(editor, { key: 'Enter' });
+  expect(await screen.findByText('sent')).toBeInTheDocument();
+  expect(JSON.parse(fetcher.mock.calls[1][1].body).messages[0].content).toBe('Investigate #123');
+});
+
+it('expires visible approval controls without a reload', async () => {
+  render(<ChatInterface initialMessages={[{ id: 'p', role: 'assistant', content: 'Review', actionState: 'pending',
+    expiresAt: new Date(Date.now()+200).toISOString(), details: { actions: [] } }]} />);
+  expect(screen.getByText('en:chat.confirm')).toBeInTheDocument();
+  expect(await screen.findByText('en:chat.expired')).toBeInTheDocument();
+  expect(screen.queryByText('en:chat.confirm')).toBeNull();
+});

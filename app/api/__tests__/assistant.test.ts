@@ -1,8 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn(), findMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() }));
+const transaction = vi.hoisted(() => vi.fn());
+const issue = vi.hoisted(() => ({ findFirst: vi.fn(), findMany: vi.fn() }));
 const execute = vi.hoisted(() => vi.fn());
 const chat = vi.hoisted(() => vi.fn());
-vi.mock("@/src/lib/db", () => ({ prisma: { aiChatMessage: db } }));
+vi.mock("@/src/lib/db", () => ({ prisma: { issue, aiChatMessage: db, $transaction: transaction } }));
 vi.mock("@/src/lib/auth", () => ({
   requireCurrentUser: async () => ({ id: "me", role: "USER" }),
   requireRedmineClientForUser: async () => ({ client: { baseUrl: "https://example.test" } })
@@ -11,12 +13,13 @@ vi.mock("@/src/lib/rbac", () => ({ hasPermission: async () => false }));
 vi.mock("@/src/lib/llm-provider", () => ({ getLLMProviderManager: () => ({ chat, getProvider: () => "cliproxyapi" }) }));
 vi.mock("@/src/lib/ai-tools", async (original) => ({ ...await original<typeof import("@/src/lib/ai-tools")>(), executeTool: execute }));
 import { POST as decide } from "../chat/execute-tools/route";
-import { POST, DELETE } from "../chat/route";
+import { GET, POST, DELETE } from "../chat/route";
 
 const request = (body: object) => new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify(body) });
 const call = { name: "add_comment", id: "c", arguments: { issue_id: "42", comment: "approved" } };
 beforeEach(() => {
   vi.clearAllMocks();
+  transaction.mockImplementation(write => write({ aiChatMessage: db }));
   db.findFirst.mockResolvedValue({ id: "p", actionState: "pending", chatDetails: { actions: [call], server: "https://example.test" }, expiresAt: new Date(Date.now() + 60000) });
   db.update.mockImplementation(({ data }) => ({ id: "p", ...data }));
   db.create.mockImplementation(({ data }) => ({ id: "m", ...data }));
@@ -82,4 +85,80 @@ it("prevents tool loops from exceeding the server budget", async () => {
   await POST(request({ messages: [{ role: "user", content: "statuses" }] }));
   expect(chat).toHaveBeenCalledTimes(5);
   expect(execute).toHaveBeenCalledTimes(4);
+});
+
+it("does not recreate a conversation deleted during generation", async () => {
+  chat.mockImplementationOnce(async () => {
+    db.findFirst.mockResolvedValue(null);
+    return { model: "terra", provider: "cliproxyapi", content: "late" };
+  });
+  const response = await POST(request({ messages: [{ role: "user", content: "delete me" }] }));
+  expect(response.status).toBe(409);
+  expect(db.create).toHaveBeenCalledTimes(1);
+});
+
+it("keeps each result valid, linked and budgeted even with a large first lookup", async () => {
+  const tools = ["11", "12"].map(id => ({ id, name: "get_issue", arguments: { issue_id: id } }));
+  chat.mockResolvedValueOnce({ model: "terra", provider: "cliproxyapi", toolCalls: tools, content: "" })
+    .mockResolvedValueOnce({ model: "terra", provider: "cliproxyapi", content: "done" });
+  execute.mockResolvedValueOnce({ success: true, result: { issueId: 11, subject: "first", description: "x".repeat(9000) } })
+    .mockResolvedValueOnce({ success: true, result: { issueId: 12, subject: "second" } });
+  await POST(request({ messages: [{ role: "user", content: "compare" }] }));
+  const messages = chat.mock.calls[1][0];
+  expect(messages.filter((m: {role: string}) => m.role === "user")).toEqual([{role: "user", content: "compare"}]);
+  expect(messages.at(-3).tool_calls.map((t: {id: string}) => t.id)).toEqual(["11", "12"]);
+  expect(messages.at(-2)).toMatchObject({role: "tool", tool_call_id: "11"});
+  expect(JSON.parse(messages.at(-2).content)).toMatchObject({ truncated: true, result: { issueId: 11 } });
+  expect(messages.at(-1)).toMatchObject({role: "tool", tool_call_id: "12"});
+  expect(JSON.parse(messages.at(-1).content).result.subject).toBe("second");
+  expect(messages.at(-2).content.length + messages.at(-1).content.length).toBeLessThanOrEqual(7000);
+});
+
+it("identifies each result of a partially failed batch", async () => {
+  const actions = [42, 43].map(id => ({ ...call, id: String(id), ticket: { label: "#" + id }, arguments: { ...call.arguments, issue_id: String(id) } }));
+  db.findFirst.mockResolvedValue({ id: "p", actionState: "pending", chatDetails: { actions, server: "https://example.test" }, expiresAt: new Date(Date.now()+60000) });
+  db.updateMany.mockResolvedValue({ count: 1 });
+  execute.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: false });
+  const { message } = await (await decide(request({ id: "p", decision: "confirm" }))).json();
+  expect(message.actionState).toBe("partial");
+  expect(message.details.activity).toMatchObject([
+    { id: "42", ticket: "#42", success: true }, { id: "43", ticket: "#43", success: false }
+  ]);
+});
+
+it("shows an interrupted execution as unknown without reclaiming it", async () => {
+  db.findMany.mockResolvedValue([{ id: "p", actionState: "executing", expiresAt: new Date(Date.now()-1000) }]);
+  const response = await GET(new Request("http://localhost/api/chat?thread=t"));
+  expect((await response.json()).messages[0].actionState).toBe("unknown");
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("distinguishes expired approvals from an uncertain write", async () => {
+  db.findFirst.mockResolvedValue({ id: "p", actionState: "pending", expiresAt: new Date(0) });
+  const response = await decide(request({ id: "p", decision: "confirm" }));
+  expect(response.status).toBe(409);
+  expect((await response.json()).message.actionState).toBe("expired");
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("includes the exact ticket ahead of six newer prefix matches", async () => {
+  issue.findFirst.mockResolvedValue({ redmineIssueId: 123, subject: "Exact" });
+  issue.findMany.mockResolvedValue(Array.from({ length: 6 }, (_, i) => ({ redmineIssueId: 1230 + i })));
+  const response = await GET(new Request("http://localhost/api/chat?tickets=123"));
+  const { tickets } = await response.json();
+  expect(issue.findFirst.mock.calls[0][0].where).toEqual({ userId: "me", redmineIssueId: 123 });
+  expect(tickets).toHaveLength(6);
+  expect(tickets[0].redmineIssueId).toBe(123);
+});
+
+it("rechecks the parent after a commit-time serialization conflict without rerunning inference", async () => {
+  chat.mockResolvedValueOnce({ model: "terra", provider: "cliproxyapi", content: "reply" });
+  transaction.mockRejectedValueOnce({ cause: { kind: "TransactionWriteConflict" } });
+  const response = await POST(request({ messages: [{ role: "user", content: "question" }] }));
+  expect(response.status).toBe(200);
+  expect(transaction).toHaveBeenCalledTimes(2);
+  expect(chat).toHaveBeenCalledTimes(1);
+  expect(db.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ id: "m", userId: "me", issueId: null }),
+  }));
 });

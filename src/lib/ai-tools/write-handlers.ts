@@ -11,6 +11,7 @@ export async function handleUpdateStatus(
   args: Record<string, unknown>,
   client: RedmineClient,
   userId: string,
+  localIssueId?: string,
 ) {
   const ref = parseIssueRef(args.issue_id);
   const statusId = Number(args.status_id);
@@ -21,7 +22,7 @@ export async function handleUpdateStatus(
   }
 
   if (ref.kind === 'local') {
-    const issue = await requireLocalIssue(ref, userId);
+    const issue = await requireLocalIssue(ref, userId, localIssueId);
     const catalog = await prisma.statusCatalog.findMany({
       where: { scope: redmineCatalogScope(userId, client.baseUrl) },
     });
@@ -47,6 +48,7 @@ export async function handleLogTime(
   args: Record<string, unknown>,
   client: RedmineClient,
   userId: string,
+  localIssueId?: string,
 ) {
   const ref = parseIssueRef(args.issue_id);
   const hours = Number(args.hours);
@@ -60,7 +62,7 @@ export async function handleLogTime(
   }
 
   if (ref.kind === 'local') {
-    const issue = await requireLocalIssue(ref, userId);
+    const issue = await requireLocalIssue(ref, userId, localIssueId);
     const activityId = args.activity_id != null ? Number(args.activity_id) : 9;
     await prisma.timeEntry.create({
       data: {
@@ -104,6 +106,7 @@ export async function handleAddComment(
   args: Record<string, unknown>,
   client: RedmineClient,
   userId: string,
+  localIssueId?: string,
 ) {
   const ref = parseIssueRef(args.issue_id);
   const comment = String(args.comment ?? '');
@@ -113,7 +116,7 @@ export async function handleAddComment(
   }
 
   if (ref.kind === 'local') {
-    const issue = await requireLocalIssue(ref, userId);
+    const issue = await requireLocalIssue(ref, userId, localIssueId);
     await writeLocalJournal(issue.id, comment);
     await prisma.issue.update({ where: { id: issue.id }, data: localTouch() });
     return { ref: `L-${ref.n}`, comment, posted: true };
@@ -127,12 +130,13 @@ export async function handleCloseIssue(
   args: Record<string, unknown>,
   client: RedmineClient,
   userId: string,
+  localIssueId?: string,
 ) {
   const ref = parseIssueRef(args.issue_id);
   const note = typeof args.note === 'string' ? args.note : undefined;
 
   if (ref.kind === 'local') {
-    const issue = await requireLocalIssue(ref, userId);
+    const issue = await requireLocalIssue(ref, userId, localIssueId);
     const catalog = await prisma.statusCatalog.findMany({
       where: { scope: redmineCatalogScope(userId, client.baseUrl) },
     });
@@ -176,6 +180,7 @@ export async function handleUpdateIssue(
   args: Record<string, unknown>,
   client: RedmineClient,
   userId: string,
+  localIssueId?: string,
 ) {
   const ref = parseIssueRef(args.issue_id);
 
@@ -190,7 +195,7 @@ export async function handleUpdateIssue(
   }
 
   if (ref.kind === 'local') {
-    const issue = await requireLocalIssue(ref, userId);
+    const issue = await requireLocalIssue(ref, userId, localIssueId);
     const data: Record<string, unknown> = { ...localTouch() };
     if (typeof updates.dueDate === 'string') data.dueDate = new Date(updates.dueDate);
     if (typeof updates.doneRatio === 'number') data.doneRatio = updates.doneRatio;

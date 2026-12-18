@@ -9,10 +9,15 @@ export interface LLMModel {
   description?: string;
 }
 
-export interface LLMChatMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
-}
+type FunctionCall = {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+};
+
+export type LLMChatMessage =
+  | { role: "system" | "user" | "assistant"; content: string; tool_calls?: FunctionCall[] }
+  | { role: "tool"; content: string; tool_call_id: string };
 
 /** A tool call parsed from an LLM response. */
 export interface LLMToolCall {

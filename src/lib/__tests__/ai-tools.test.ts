@@ -931,3 +931,18 @@ describe('get_time_summary handler', () => {
     expect(result.error).toMatch(/YYYY-MM-DD/);
   });
 });
+
+it("binds a local approval to the row that was previewed even if its number is reused", async () => {
+  vi.clearAllMocks();
+  const { preview } = await import("../assistant/actions");
+  const client = asClient(makeClient());
+  mockUserFindUnique.mockResolvedValue({ role: "USER" });
+  mockIssueFindFirst.mockResolvedValueOnce({ id: "original", subject: "Original", journals: [], timeEntries: [], updatedOnRemote: new Date() })
+    .mockResolvedValue({ id: "replacement" });
+  const action = await preview(makeCall("add_comment", { issue_id: "L-7", comment: "note" }), client, USER_ID);
+  expect(action.ticket.href).toBe("/issues/original");
+  const result = await executeTool(action, client, USER_ID);
+  expect(result.success).toBe(false);
+  expect(mockJournalCreate).not.toHaveBeenCalled();
+  expect(mockIssueUpdate).not.toHaveBeenCalled();
+});

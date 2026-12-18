@@ -26,6 +26,7 @@ export async function handleGetIssue(
       throw new Error(`Local ticket L-${ref.n} not found`);
     }
     return {
+      localIssueId: localTicket.id,
       ref: `L-${ref.n}`,
       subject: localTicket.subject,
       status: localTicket.statusName,

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { formatProviderLabel } from "@/src/lib/llm-provider/labels";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -35,7 +36,16 @@ export function Answer({ message, busy, decide, retry, copy }: {
 }) {
   const { t } = useI18n();
   const details = message.details;
-  const state = message.actionState;
+  const [elapsed, setElapsed] = useState<string>();
+  const { actionState, expiresAt } = message;
+  useEffect(() => {
+    if (!expiresAt || (actionState !== "pending" && actionState !== "executing")) return;
+    const timer = setTimeout(() => setElapsed(expiresAt), Math.max(0, Date.parse(expiresAt) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [actionState, expiresAt]);
+  const expired = expiresAt && elapsed === expiresAt;
+  const state = expired && actionState === "pending" ? "expired"
+    : expired && actionState === "executing" ? "unknown" : actionState;
   return <article className={"assistant-turn " + message.role}>
     <div className="turn-meta">
       <strong>{t(message.role === "user" ? "chat.roleYou" : "chat.roleAi")}</strong>
@@ -59,16 +69,20 @@ export function Answer({ message, busy, decide, retry, copy }: {
     </details>}
     {!!details?.activity?.length && <details open={details.activity.some(a => !a.success)}>
       <summary>{t("chat.activity")} · {details.activity.length}</summary>
-      {details.activity.map((item, i) => <div key={i}>{item.success ? "✓" : "×"} {item.name.replaceAll("_", " ")} {item.error}</div>)}
+      {details.activity.map((item, i) => <div key={i}>{item.success ? "✓" : "×"} {item.name.replaceAll("_", " ")} {item.ticket} {item.error}</div>)}
     </details>}
     {state && details?.actions && <section className="assistant-proposal">
       <strong>{t("chat." + state)}</strong>
-      {details.actions.map((a, index) => <div key={index}>
-        <h4>{a.name.replaceAll("_", " ")} · <Citation source={a.ticket} /></h4>
-        <dl>{a.changes.map((change, i) => <div key={i}>
-          <dt>{change.field}</dt><dd>{change.before && <>{change.before} → </>}{change.after}</dd>
-        </div>)}</dl>
-      </div>)}
+      {details.actions.map((a, index) => {
+        const outcome = details.activity?.find(item => item.id === a.id);
+        return <div key={index}>
+          <h4>{a.name.replaceAll("_", " ")} · <Citation source={a.ticket} /></h4>
+          {outcome && <strong>{t(outcome.success ? "chat.succeeded" : "chat.failed")}</strong>}
+          <dl>{a.changes.map((change, i) => <div key={i}>
+            <dt>{change.field}</dt><dd>{change.before && <>{change.before} → </>}{change.after}</dd>
+          </div>)}</dl>
+        </div>;
+      })}
       {state === "pending" && <div className="turn-meta">
         <button disabled={busy} onClick={() => decide("cancel")}>{t("chat.reject")}</button>
         <button disabled={busy} onClick={() => decide("edit")}>{t("chat.edit")}</button>

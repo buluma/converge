@@ -13,6 +13,10 @@ export interface OllamaChatMessage {
   content: string;
 }
 
+export type OllamaHistoryMessage =
+  | (OllamaChatMessage & { tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[] })
+  | { role: "tool"; tool_name?: string; content: string };
+
 export interface OllamaChatResponse {
   model: string;
   message: {
@@ -141,7 +145,7 @@ export class OllamaClient {
   }
 
   async chat(
-    messages: OllamaChatMessage[],
+    messages: OllamaHistoryMessage[],
     options: {
       stream?: boolean;
       temperature?: number;

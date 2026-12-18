@@ -8,7 +8,7 @@ import type { Action, Source } from "./history";
 
 export function ticketSource(issue: Record<string, unknown>): Source {
   const label = issue.issueId ? "#" + issue.issueId : String(issue.ref);
-  return { label, href: issue.issueId ? "/issues/" + issue.issueId : undefined,
+  return { label, href: issue.issueId || issue.localIssueId ? "/issues/" + (issue.issueId ?? issue.localIssueId) : undefined,
     description: [issue.subject, issue.status, issue.priority, issue.assignedTo, issue.project].filter(Boolean).join(" · ") };
 }
 
@@ -28,10 +28,8 @@ export async function preview(call: ToolCall, client: RedmineClient, userId: str
   const issue = await handleGetIssue(args, client, userId);
   const ticket = ticketSource(issue);
   const changes: Action["changes"] = [];
-  if (ref.kind === "local") {
-    const local = await prisma.issue.findFirst({ where: { userId, source: "local", localIssueNumber: ref.n } });
-    if (local) ticket.href = "/issues/" + local.id;
-  }
+  const localIssueId = "localIssueId" in issue ? issue.localIssueId : undefined;
+  if (ref.kind === "local" && !localIssueId) throw new Error("Local ticket unavailable");
   if (call.name === "update_status" || call.name === "close_issue") {
     const local = ref.kind === "local";
     const statuses = local ? await prisma.statusCatalog.findMany({ where: { scope: redmineCatalogScope(userId, client.baseUrl) } })
@@ -58,5 +56,5 @@ export async function preview(call: ToolCall, client: RedmineClient, userId: str
     if (typeof args[field] === "string") changes.push({ field, after: args[field] });
   }
   if (!changes.length) throw new Error("Empty proposal");
-  return { ...call, arguments: args, changes, ticket };
+  return { ...call, arguments: args, changes, ticket, localIssueId };
 }

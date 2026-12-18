@@ -11,7 +11,7 @@ export function Composer({ value, change, submit, stop, busy, model, attachment,
   const { t } = useI18n();
   const editor = useRef<HTMLTextAreaElement>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(-1);
   const prefix = value.match(/(?:^|\s)#(\d{0,9})$/)?.[1];
   useEffect(() => {
     const input = editor.current!;
@@ -27,7 +27,7 @@ export function Composer({ value, change, submit, stop, busy, model, attachment,
         const response = await fetch("/api/chat?tickets=" + prefix, { signal: abort.signal });
         if (response.ok) {
           const data = await response.json();
-          if (!abort.signal.aborted) { setTickets(data.tickets); setIndex(0); }
+          if (!abort.signal.aborted) { setTickets(data.tickets); setIndex(-1); }
         }
       } catch {
         if (!abort.signal.aborted) setTickets([]);
@@ -53,11 +53,12 @@ export function Composer({ value, change, submit, stop, busy, model, attachment,
           if (e.nativeEvent.isComposing) return;
           if (visible && ["ArrowDown", "ArrowUp"].includes(e.key)) {
             e.preventDefault();
-            setIndex((index + (e.key === "ArrowDown" ? 1 : -1) + tickets.length) % tickets.length);
+            const step = e.key === "ArrowDown" ? 1 : -1;
+            setIndex(index < 0 ? (step > 0 ? 0 : tickets.length - 1) : (index + step + tickets.length) % tickets.length);
           } else if (e.key === "Escape") setTickets([]);
           else if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            if (visible) choose(tickets[index]); else submit();
+            if (visible && index >= 0) choose(tickets[index]); else submit();
           }
         }} />
       {stop ? <button type="button" onClick={stop}>{t("chat.stop")}</button> :

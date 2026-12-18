@@ -126,6 +126,31 @@ describe('LLM Provider', () => {
     }
   });
 
+  it('preserves parallel tool results for Anthropic and Ollama', async () => {
+    const messages = [
+      { role: 'assistant' as const, content: '', tool_calls: ['a', 'b'].map(id => ({
+        id, type: 'function' as const, function: { name: 'get_issue', arguments: JSON.stringify({ issue_id: id }) },
+      })) },
+      ...['a', 'b'].map(id => ({ role: 'tool' as const, tool_call_id: id, content: id })),
+    ];
+    envState.llmProvider = 'anthropic';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ content: [] }));
+    try {
+      await new LLMProviderManager().chat(messages);
+      const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
+      expect(body.messages).toMatchObject([
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'a' }, { type: 'tool_use', id: 'b' }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a' }, { type: 'tool_result', tool_use_id: 'b' }] },
+      ]);
+      envState.llmProvider = 'ollama';
+      await new LLMProviderManager().chat(messages);
+      expect(mockOllamaChat.mock.calls[0][0][0].tool_calls[0].function.arguments).toEqual({ issue_id: 'a' });
+      expect(mockOllamaChat.mock.calls[0][0][1]).toEqual({ role: 'tool', tool_name: 'get_issue', content: 'a' });
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   describe('Provider Selection', () => {
     it('should use ollama when configured', async () => {
       manager = new LLMProviderManager();

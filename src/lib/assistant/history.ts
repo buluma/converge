@@ -1,4 +1,4 @@
-import type { AiChatMessage } from "@/src/generated/prisma/client";
+import type { AiChatMessage, Prisma } from "@/src/generated/prisma/client";
 import type { ToolCall } from "@/src/lib/ai-tools";
 import { prisma } from "@/src/lib/db";
 
@@ -7,7 +7,7 @@ export type Action = ToolCall & { ticket: Source; changes: { field: string; befo
 export type Details = {
   server?: string;
   actions?: Action[];
-  activity?: { name: string; success: boolean; error?: string }[];
+  activity?: { id?: string; ticket?: string; name: string; success: boolean; error?: string }[];
   sources?: Source[];
   provider?: string;
   fallback?: boolean;
@@ -27,17 +27,46 @@ export type Message = {
 
 export function present(row: AiChatMessage): Message {
   const details = (row.chatDetails ?? {}) as Details;
-  const expired = row.actionState === "pending" && row.expiresAt && row.expiresAt.getTime() <= Date.now();
+  const expired = row.expiresAt && row.expiresAt.getTime() <= Date.now();
+  let actionState = row.actionState;
+  if (expired && actionState === "pending") actionState = "expired";
+  if (expired && actionState === "executing") actionState = "unknown";
   return {
     id: row.id, role: row.role === "user" ? "user" : "assistant", content: row.content,
     createdAt: row.createdAt?.toISOString(), model: row.model,
     details: { ...details, provider: row.provider ?? undefined, server: undefined }, expiresAt: row.expiresAt?.toISOString(),
-    actionState: expired ? "expired" : row.actionState,
+    actionState,
   };
 }
 
 export function scope(userId: string, thread: string) {
   return { userId, issueId: null, threadId: thread === "legacy" ? null : thread };
+}
+
+export class ThreadDeleted extends Error {
+  constructor() { super("Conversation no longer available."); }
+}
+
+// Serialize the existence check and append with deletion. Never hold a transaction
+// during inference or retry external side effects on a serialization conflict.
+export async function threadWrite<T>(write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await prisma.$transaction(write, { isolationLevel: "Serializable" });
+    } catch (error) {
+      // A commit-time conflict can surface directly from the PostgreSQL adapter.
+      const conflict = error as { code?: string; cause?: { kind?: string } };
+      if (attempt >= 3 || (conflict.code !== "P2034" && conflict.cause?.kind !== "TransactionWriteConflict")) throw error;
+    }
+  }
+}
+
+export function appendMessage(where: ReturnType<typeof scope>, parentId: string, data: Prisma.AiChatMessageUncheckedCreateInput) {
+  return threadWrite(async tx => {
+    const parent = await tx.aiChatMessage.findFirst({ where: { ...where, id: parentId }, select: { id: true } });
+    if (!parent) throw new ThreadDeleted();
+    return tx.aiChatMessage.create({ data });
+  });
 }
 
 export async function readThread(userId: string, thread: string, take = 100) {

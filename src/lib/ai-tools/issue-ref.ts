@@ -28,11 +28,11 @@ export function parseIssueRef(raw: unknown): IssueRef {
 }
 
 /** Fetch the local DB row for an L-N reference; throws when it does not exist. */
-export async function requireLocalIssue(ref: { n: number }, userId: string) {
+export async function requireLocalIssue(ref: { n: number }, userId: string, expectedId?: string) {
   const issue = await prisma.issue.findFirst({
     where: { userId, source: 'local', localIssueNumber: ref.n },
   });
-  if (!issue) {
+  if (!issue || (expectedId !== undefined && issue.id !== expectedId)) {
     throw new Error(`Local ticket L-${ref.n} not found`);
   }
   return issue;
