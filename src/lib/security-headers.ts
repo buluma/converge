@@ -6,11 +6,11 @@
 // the request's policy header and puts it on its own scripts, so script-src needs no 'unsafe-inline'. 'strict-dynamic'
 // lets those scripts load the chunks they import; CSP3 browsers then ignore 'self' for scripts.
 //
-// Still report-only: the reports go to Sentry, and the policy is enforced once they show nothing it would break.
+// Enforced since Sentry showed no reports while it was report-only. report-uri stays, so violations still reach Sentry.
 // Styles keep 'unsafe-inline' because React and the app set style="" attributes, which a nonce cannot cover.
 // Enforcing must keep the attachment route's own strict sandbox policy in force: proxy.ts sends this policy only on
 // non-API routes, so it never reaches /api responses such as the attachment download.
-export const CSP_HEADER = "Content-Security-Policy-Report-Only";
+export const CSP_HEADER = "Content-Security-Policy";
 
 export function contentSecurityPolicy(nonce: string, options: { reportUri?: string; development?: boolean } = {}): string {
   return [

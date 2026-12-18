@@ -42,8 +42,8 @@ describe("securityHeaders", () => {
 });
 
 describe("contentSecurityPolicy", () => {
-  it("is still report-only, so it cannot override the attachment route's enforced policy", () => {
-    expect(CSP_HEADER).toBe("Content-Security-Policy-Report-Only");
+  it("is enforced, not report-only", () => {
+    expect(CSP_HEADER).toBe("Content-Security-Policy");
   });
 
   it("allows scripts by nonce and strict-dynamic, without unsafe-inline or unsafe-eval", () => {

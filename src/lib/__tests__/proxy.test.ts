@@ -80,7 +80,7 @@ describe("proxy page auth", () => {
 });
 
 describe("proxy CSP nonce (CON-92)", () => {
-  const CSP = "Content-Security-Policy-Report-Only";
+  const CSP = "Content-Security-Policy";
   const nonceOf = (policy: string | null) => policy?.match(/'nonce-([^']+)'/)?.[1];
 
   it("sends a nonce policy on a signed-in page and hands Next.js the same nonce on the request", () => {
@@ -89,7 +89,7 @@ describe("proxy CSP nonce (CON-92)", () => {
     const nonce = nonceOf(policy);
     expect(nonce).toBeTruthy();
     expect(policy).toContain(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`);
-    expect(res.headers.get("Content-Security-Policy")).toBeNull();
+    expect(res.headers.get("Content-Security-Policy-Report-Only")).toBeNull();
     // NextResponse.next({ request: { headers } }) forwards overridden request headers as x-middleware-request-*.
     expect(res.headers.get("x-middleware-request-x-nonce")).toBe(nonce);
     expect(nonceOf(res.headers.get(`x-middleware-request-${CSP.toLowerCase()}`))).toBe(nonce);
