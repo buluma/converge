@@ -47,6 +47,10 @@ export class ThreadDeleted extends Error {
   constructor() { super("Conversation no longer available."); }
 }
 
+export class ActionRunning extends Error {
+  constructor() { super("A confirmed change is still running. Try again when it finishes."); }
+}
+
 // Serialize the existence check and append with deletion. Never hold a transaction
 // during inference or retry external side effects on a serialization conflict.
 export async function threadWrite<T>(write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -61,10 +65,13 @@ export async function threadWrite<T>(write: (tx: Prisma.TransactionClient) => Pr
   }
 }
 
-export function appendMessage(where: ReturnType<typeof scope>, parentId: string, data: Prisma.AiChatMessageUncheckedCreateInput) {
+// `replaces` names a regenerated answer, removed in the same write so a failed regeneration keeps it.
+export function appendMessage(where: ReturnType<typeof scope>, parentId: string, data: Prisma.AiChatMessageUncheckedCreateInput,
+  replaces?: string) {
   return threadWrite(async tx => {
     const parent = await tx.aiChatMessage.findFirst({ where: { ...where, id: parentId }, select: { id: true } });
     if (!parent) throw new ThreadDeleted();
+    if (replaces) await tx.aiChatMessage.deleteMany({ where: { ...where, id: replaces, actionState: null } });
     return tx.aiChatMessage.create({ data });
   });
 }

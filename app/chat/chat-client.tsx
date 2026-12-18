@@ -87,18 +87,24 @@ export function ChatInterface({ initialMessages = [], initialThreads = [], initi
     } catch { history.current?.close(); setError(t("chat.errorGeneral")); }
   }
 
-  async function send(question: string) {
+  // `regenerate` is the answer to replace: its saved question is resent as-is and no new question is added.
+  async function send(question: string, regenerate?: Message) {
     if (!question.trim() || busy || controller.current) return;
-    const content = (attachment ? "[" + attachment + "] " : "") + question.trim();
+    const content = regenerate ? question : (attachment ? "[" + attachment + "] " : "") + question.trim();
     const abort = new AbortController();
     controller.current = abort;
     follow.current = true;
-    setMessages(prev => [...prev, { id: crypto.randomUUID(), role: "user", content, createdAt: new Date().toISOString() }]);
-    setInput(""); setAttachment(""); setBusy(true); setError(""); setStatus(t("chat.typing"));
+    const asked = crypto.randomUUID();
+    if (!regenerate) {
+      setMessages(prev => [...prev, { id: asked, role: "user", content, createdAt: new Date().toISOString() }]);
+      setInput(""); setAttachment("");
+    }
+    setBusy(true); setError(""); setStatus(t("chat.typing"));
     try {
       const response = await fetch("/api/chat", {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
-        body: JSON.stringify({ thread, messages: [{ role: "user", content }] }), signal: abort.signal,
+        body: JSON.stringify({ thread, ...(regenerate ? { regenerate: true } : {}), messages: [{ role: "user", content }] }),
+        signal: abort.signal,
       });
       let complete = false;
       await receive(response, event => {
@@ -113,13 +119,17 @@ export function ChatInterface({ initialMessages = [], initialThreads = [], initi
         if (event.message) {
           complete = true;
           const answer = { ...event.message, id: event.message.id ?? crypto.randomUUID(), role: "assistant" as const };
-          setMessages(prev => [...prev, answer]);
+          setMessages(prev => regenerate ? prev.map(m => m.id === regenerate.id ? answer : m) : [...prev, answer]);
         }
       });
       if (!complete) throw new Error(t("chat.errorResponse"));
     } catch (err) {
       if (!abort.signal.aborted) setError(err instanceof Error && !(err instanceof TypeError) ? err.message : t("chat.errorGeneral"));
-      setInput(prev => prev || content);
+      // The question goes back to the editor; resending it reuses any copy the server already saved.
+      if (!regenerate) {
+        setMessages(prev => prev.filter(m => m.id !== asked));
+        setInput(prev => prev || content);
+      }
     } finally {
       controller.current = null;
       setBusy(false); setDraft(""); setStatus("");
@@ -184,7 +194,7 @@ export function ChatInterface({ initialMessages = [], initialThreads = [], initi
           catch { setError(t("chat.copyFailed")); }
         }}
         decide={decision => decide(message, decision)}
-        retry={i === messages.length - 1 && messages[i - 1]?.role === "user" ? () => send(messages[i - 1].content) : undefined} />)}
+        retry={i === messages.length - 1 && messages[i - 1]?.role === "user" ? () => send(messages[i - 1].content, message) : undefined} />)}
       {draft && <div className="assistant-turn question">{draft}</div>}
       <div role="status">{status}</div>
       {error && <div role="alert">{error}</div>}

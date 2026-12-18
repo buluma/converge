@@ -6,18 +6,29 @@ import { executeTool, requiresConfirmation } from "@/src/lib/ai-tools";
 import { present, type Details } from "@/src/lib/assistant/history";
 import { parseIssueRef } from "@/src/lib/ai-tools/issue-ref";
 import { logEvent } from "@/src/lib/log";
+import { isRateLimited } from "@/src/lib/rate-limit";
+import { assistantDecisionSchema } from "@/src/lib/schemas";
+import { trackFailure, trackSuccess } from "@/src/lib/telemetry";
 
 export const runtime = "nodejs";
 
 // Only the decision crosses the trust boundary. Never execute arguments from the browser.
 export async function POST(request: Request) {
+  const started = Date.now();
+  let decision: "confirm" | "cancel" | undefined;
+  const succeeded = (outcome: string) => trackSuccess({
+    event: "chat.actions.decide.succeeded", data: { decision, outcome }, metricName: "chat_actions_decide_succeeded",
+    metricTags: { decision, outcome }, durationMetricName: "chat_actions_decide_duration", durationMs: Date.now() - started,
+  });
   try {
     const user = await requireCurrentUser();
-    const body = await request.json().catch(() => null);
-    const { id, decision } = body ?? {};
-    if (typeof id !== "string" || !["confirm", "cancel"].includes(decision) || Object.keys(body).length !== 2) {
-      return jsonError("Expected a proposal ID and decision.", 400);
+    if (isRateLimited({ key: "chat-decide:" + user.id, max: 20, windowMs: 60_000 }).limited) {
+      return jsonError("Too many requests. Please try again later.", 429);
     }
+    const parsed = assistantDecisionSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return jsonError("Expected a proposal ID and decision.", 400);
+    const { id } = parsed.data;
+    decision = parsed.data.decision;
     const where = { id, userId: user.id, issueId: null, role: "assistant" };
     const row = await prisma.aiChatMessage.findFirst({ where });
     if (row && present(row).actionState !== "pending") {
@@ -47,7 +58,10 @@ export async function POST(request: Request) {
       return current ? Response.json({ message: present(current) }, { status: 409 })
         : jsonError("Proposal no longer available.", 409);
     }
-    if (!connection) return Response.json({ message: present({ ...row, actionState }) });
+    if (!connection) {
+      succeeded(actionState);
+      return Response.json({ message: present({ ...row, actionState }) });
+    }
 
     const outcomes = [];
     for (const action of actions) {
@@ -57,17 +71,20 @@ export async function POST(request: Request) {
         ? "Permission denied" : "Could not verify the change. Check the ticket before trying again.";
       outcomes.push({ id: action.id, ticket: action.ticket?.label, name: action.name, success: result.success, error });
     }
-    const succeeded = outcomes.filter(r => r.success).length;
-    const state = succeeded === outcomes.length ? "succeeded" : succeeded ? "partial" : "failed";
+    const completed = outcomes.filter(r => r.success).length;
+    const state = completed === outcomes.length ? "succeeded" : completed ? "partial" : "failed";
     const saved = await prisma.aiChatMessage.update({
       where: { id: row.id }, data: {
-        actionState: state, expiresAt: null, content: succeeded + " of " + outcomes.length + " changes completed.",
+        actionState: state, expiresAt: null, content: completed + " of " + outcomes.length + " changes completed.",
         chatDetails: JSON.parse(JSON.stringify({ ...details, activity: [...(details.activity ?? []), ...outcomes] })),
       },
     });
+    succeeded(state);
     return Response.json({ message: present(saved) });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") return jsonError("Unauthorized", 401);
+    trackFailure({ event: "chat.actions.decide.failed", error, data: { decision }, metricName: "chat_actions_decide_failed",
+      metricTags: { decision }, durationMetricName: "chat_actions_decide_duration", durationMs: Date.now() - started });
     return jsonError("Could not verify the outcome. Check the ticket before trying again.", 500);
   }
 }

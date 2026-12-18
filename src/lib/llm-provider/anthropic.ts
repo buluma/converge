@@ -54,18 +54,23 @@ export async function anthropicChat(
 
   // Convert messages format for Anthropic
   const anthropicMessages: { role: string; content: string | object[] }[] = [];
+  // Anthropic rejects tool_use and tool_result blocks in a request that defines no tools, such as a final
+  // answer-only round, so earlier tool turns are then sent as plain text.
+  const withTools = !!options.tools?.length;
+  const toolNames = new Map(messages.flatMap(m => "tool_calls" in m ? m.tool_calls ?? [] : []).map(call => [call.id, call.function.name]));
   for (const message of messages) {
     if (message.role === "system") continue;
     if (message.role === "tool") {
       // Anthropic requires parallel results together in the next user turn.
-      const result = { type: "tool_result", tool_use_id: message.tool_call_id, content: message.content };
+      const result = withTools ? { type: "tool_result", tool_use_id: message.tool_call_id, content: message.content }
+        : { type: "text", text: "Result of " + (toolNames.get(message.tool_call_id) ?? "tool") + ":\n" + message.content };
       const last = anthropicMessages.at(-1);
       if (last?.role === "user" && Array.isArray(last.content)) last.content.push(result);
       else anthropicMessages.push({ role: "user", content: [result] });
     } else if (message.tool_calls) {
-      const blocks = message.tool_calls.map(call => ({
-        type: "tool_use", id: call.id, name: call.function.name, input: JSON.parse(call.function.arguments),
-      }));
+      const blocks = message.tool_calls.map(call => withTools
+        ? { type: "tool_use", id: call.id, name: call.function.name, input: JSON.parse(call.function.arguments) }
+        : { type: "text", text: "Called " + call.function.name + " " + call.function.arguments });
       const text = message.content ? [{ type: "text", text: message.content }] : [];
       anthropicMessages.push({ role: "assistant", content: [...text, ...blocks] });
     } else {

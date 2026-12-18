@@ -20,7 +20,8 @@ export default async function ChatPage({ searchParams }: { searchParams: Promise
   ]);
   const issue = typeof params.issue === "string" && /^(L-)?\d{1,10}$/.test(params.issue) ? params.issue : "";
   const event = canViewLogs && typeof params.event === "string" && /^(mbu|trace|ssr)-\d{1,19}$/.test(params.event) ? params.event : "";
-  const thread = issue || event ? undefined : params.thread ?? threads[0]?.id;
+  // A repeated query parameter arrives as an array.
+  const thread = issue || event ? undefined : (typeof params.thread === "string" ? params.thread : threads[0]?.id);
   const messages = thread ? await readThread(userId, thread) : [];
   const provider = env.llmProvider;
   return (

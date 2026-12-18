@@ -90,3 +90,27 @@ it('expires visible approval controls without a reload', async () => {
   expect(await screen.findByText('en:chat.expired')).toBeInTheDocument();
   expect(screen.queryByText('en:chat.confirm')).toBeNull();
 });
+
+it('removes a failed question from the conversation and puts it back in the editor', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: 'AI service unavailable' }) }));
+  const { container } = render(<ChatInterface />);
+  const editor = screen.getByRole('textbox');
+  fireEvent.change(editor, { target: { value: 'lost question' } });
+  fireEvent.keyDown(editor, { key: 'Enter' });
+  expect(await screen.findByRole('alert')).toHaveTextContent('AI service unavailable');
+  expect(editor).toHaveValue('lost question');
+  expect(container.querySelector('.assistant-feed')).not.toHaveTextContent('lost question');
+});
+
+it('regenerates an answer in place without repeating the question', async () => {
+  const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: { id: 'b', content: 'second answer' } }) });
+  vi.stubGlobal('fetch', fetcher);
+  render(<ChatInterface initialThread="t" initialMessages={[
+    { id: 'q', role: 'user', content: 'the question' }, { id: 'a', role: 'assistant', content: 'first answer' },
+  ]} />);
+  fireEvent.click(screen.getByRole('button', { name: 'en:chat.regenerate' }));
+  expect(await screen.findByText('second answer')).toBeInTheDocument();
+  expect(screen.queryByText('first answer')).toBeNull();
+  expect(screen.getAllByText('the question')).toHaveLength(1);
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ thread: 't', regenerate: true, messages: [{ role: 'user', content: 'the question' }] });
+});

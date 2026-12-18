@@ -177,3 +177,19 @@ export const personalProposalSchema = z.object({
 });
 
 export const personalAssistantSchema = z.object({ ids: z.array(z.string()).min(1).max(50), daily: z.boolean() });
+
+// Converge Assistant. Only the latest user turn is read; earlier turns come from the saved thread.
+const assistantTurnSchema = z.object({
+  role: z.literal("user"),
+  content: z.string().max(12000).refine(content => content.trim().length > 0),
+});
+export const assistantQuestionSchema = z.object({
+  thread: z.string().max(64).nullish(),
+  regenerate: z.boolean().optional(),
+  messages: z.array(z.unknown()).min(1).refine(messages => assistantTurnSchema.safeParse(messages.at(-1)).success),
+});
+// Only the decision crosses the trust boundary, so extra keys such as client-supplied tool calls are rejected.
+export const assistantDecisionSchema = z.object({
+  id: z.string().min(1).max(64),
+  decision: z.enum(["confirm", "cancel"]),
+}).strict();

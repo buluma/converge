@@ -7,6 +7,7 @@ import { handleGetTimeSummary, handleSearchIssues } from "@/src/lib/ai-tools/rea
 import { hasPermission } from "@/src/lib/rbac";
 import { prisma } from "@/src/lib/db";
 import { env } from "@/src/lib/env";
+import { trackFailure, trackSuccess } from "@/src/lib/telemetry";
 import { budgetObservation } from "./observations";
 import { preview, ticketSource } from "./actions";
 import { logTool, searchLogs } from "./logs";
@@ -29,20 +30,40 @@ export function context(history: Message[]): LLMChatMessage[] {
   return recent;
 }
 
-export class AssistantError extends Error {}
+export class AssistantError extends Error {
+  constructor(message: string, readonly status = 503) { super(message); }
+}
 type User = Awaited<ReturnType<typeof requireCurrentUser>>;
 type Emit = (event: { delta?: string; step?: string; thread?: string }) => void;
 
-export async function runAssistant(user: User, existingThread: string | undefined, question: string, signal: AbortSignal, emit: Emit) {
+export async function runAssistant(user: User, existingThread: string | undefined, question: string, signal: AbortSignal,
+  emit: Emit, regenerate = false) {
   const started = Date.now();
   const thread = existingThread || crypto.randomUUID();
   const where = scope(user.id, thread);
-  const history = existingThread ? await readThread(user.id, thread, 40) : [];
+  let history = existingThread ? await readThread(user.id, thread, 40) : [];
   const parent = history.at(-1);
   if (existingThread && !parent) throw new ThreadDeleted();
   signal.throwIfAborted();
-  const data = { ...where, role: "user", content: question };
-  const prompt = parent ? await appendMessage(where, parent.id, data) : await prisma.aiChatMessage.create({ data });
+  // Reuse the saved question when regenerating, or when an earlier attempt saved it but no answer arrived,
+  // so the thread and the model context never hold the same question twice.
+  let prompt: { id: string };
+  let replaced: string | undefined;
+  if (regenerate) {
+    const [asked, answer] = history.slice(-2);
+    if (asked?.role !== "user" || asked.content !== question || answer?.role !== "assistant" || answer.actionState) {
+      throw new AssistantError("Only the latest answer can be regenerated.", 409);
+    }
+    prompt = asked;
+    replaced = answer.id;
+    history = history.slice(0, -2);
+  } else if (parent?.role === "user" && parent.content === question) {
+    prompt = parent;
+    history = history.slice(0, -1);
+  } else {
+    const data = { ...where, role: "user", content: question };
+    prompt = parent ? await appendMessage(where, parent.id, data) : await prisma.aiChatMessage.create({ data });
+  }
   emit({ thread });
   const manager = getLLMProviderManager();
   const tools = toolDefinitions.filter(t => roleAtLeast(user.role, getRequiredRole(t.function.name)));
@@ -70,12 +91,15 @@ export async function runAssistant(user: User, existingThread: string | undefine
       signal.throwIfAborted();
       emit({ step: call.name });
       let result;
-      if (call.name === "search_logs") {
-        if (!tools.includes(logTool)) throw new AssistantError("You do not have access to Heimdall logs.");
-        result = { success: true, result: await searchLogs(user.id, call.arguments) };
-      } else if (call.name === "get_time_summary" || call.name === "search_issues") {
-        const handler = call.name === "get_time_summary" ? handleGetTimeSummary : handleSearchIssues;
-        result = { success: true, result: await handler(call.arguments, user.id) };
+      if (call.name === "search_logs" || call.name === "get_time_summary" || call.name === "search_issues") {
+        if (call.name === "search_logs" && !tools.includes(logTool)) throw new AssistantError("You do not have access to Heimdall logs.");
+        // Like executeTool, a rejected argument becomes a failed result the model can correct, not a failed chat.
+        try {
+          result = { success: true, result: call.name === "search_logs" ? await searchLogs(user.id, call.arguments)
+            : await (call.name === "get_time_summary" ? handleGetTimeSummary : handleSearchIssues)(call.arguments, user.id) };
+        } catch {
+          result = { success: false, result: null };
+        }
       } else {
         result = await executeTool(call, (await connect()).client, user.id);
       }
@@ -114,7 +138,13 @@ export async function runAssistant(user: User, existingThread: string | undefine
     const result = await manager.chat(messages, {
       tools: round < 4 ? tools : undefined, stream: manager.getProvider() === "cliproxyapi",
       temperature: 0.25, signal, onDelta: delta => emit({ delta }), allowFallback: env.chatOllamaFallback,
-    }).catch(() => { throw new AssistantError("AI service unavailable. Try again later."); });
+    }).catch(error => {
+      if (!signal.aborted) {
+        trackFailure({ event: "chat.llm_completion.failed", error, metricName: "chat_llm_completion_failed",
+          metricTags: { provider: manager.getProvider() } });
+      }
+      throw new AssistantError("AI service unavailable. Try again later.");
+    });
     signal.throwIfAborted();
     model = result.model;
     provider = result.provider;
@@ -152,6 +182,11 @@ export async function runAssistant(user: User, existingThread: string | undefine
     totalDuration: BigInt(details.duration) * BigInt(1000000),
     promptEvalCount: promptTokens || null, evalCount: completionTokens || null,
     ...(details.actions ? { actionState: "pending", expiresAt: actionDeadline() } : {}),
+  }, replaced);
+  trackSuccess({
+    event: "chat.answer.succeeded", data: { userId: user.id, regenerate, proposal: !!details.actions },
+    metricName: "chat_answer_succeeded", metricTags: { provider, fallback: !!details.fallback },
+    durationMetricName: "chat_answer_duration", durationMs: details.duration,
   });
   return { message: present(saved), thread };
 }

@@ -360,6 +360,10 @@ The JSON response contains `thread` and `message`. A proposal has `message.actio
 
 Send `Accept: application/x-ndjson` for newline-delimited JSON. The stream sends the thread ID, optional `step` and `delta` events, and a complete saved message or an `error`. A step starts a lookup, so discard provisional text from the preceding round. Use the saved message as the authoritative result. Aborting generation does not undo a previously confirmed change.
 
+Resending a question whose answer never arrived reuses the saved copy instead of storing it twice. To regenerate the latest answer, resend its question unchanged with `"regenerate": true`. The new answer replaces the old one once it is saved. Only an answer without a proposal can be regenerated; anything else returns 409.
+
+Each user can send 20 questions a minute. Further requests return 429.
+
 ### POST /api/chat/execute-tools
 
 Send the assistant message ID and either `confirm` or `cancel`. The old request format with client-supplied tool calls and conversation context is rejected. To edit a proposal, cancel it and submit a revised question for a fresh review.
@@ -371,11 +375,13 @@ Send the assistant message ID and either `confirm` or `cancel`. The old request 
 }
 ```
 
+Each user can submit 20 decisions a minute. Further requests return 429.
+
 The response contains the updated `message`. Check `actionState` and `details.activity` for individual outcomes, including partial failures. Each write result identifies its action ID and ticket. A conflict (409) includes the current message when the proposal has expired or was already claimed. Executions still unresolved after ten minutes are displayed as unknown and cannot be replayed. If the connection drops during execution, check the conversation and ticket before submitting another change.
 
 ### DELETE /api/chat?thread=<id>
 
-Permanently deletes the signed-in user's general chat messages for the given thread. Redmine changes and per-issue chats are unaffected.
+Permanently deletes the signed-in user's general chat messages for the given thread. Redmine changes and per-issue chats are unaffected. While a confirmed change in the thread is still running, deletion returns 409 so its outcome is recorded first. Each user can delete 30 threads a minute.
 
 ## GET /api/health
 

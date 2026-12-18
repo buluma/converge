@@ -13,8 +13,11 @@ export function ticketSource(issue: Record<string, unknown>): Source {
 }
 
 export async function preview(call: ToolCall, client: RedmineClient, userId: string): Promise<Action> {
-  const args = { ...call.arguments };
   const schema = toolDefinitions.find(t => t.function.name === call.name)?.function.parameters;
+  // Models often send absent optional arguments as null and numbers as strings; normalise before checking types.
+  const args = Object.fromEntries(Object.entries(call.arguments).filter(([, value]) => value != null).map(([key, value]) =>
+    [key, schema?.properties[key]?.type === "number" && typeof value === "string" && value.trim() && Number.isFinite(Number(value))
+      ? Number(value) : value]));
   if (!schema || schema.required.some(key => args[key] == null)) throw new Error("Missing arguments");
   for (const [key, value] of Object.entries(args)) {
     if (key === "issue_id") continue;
