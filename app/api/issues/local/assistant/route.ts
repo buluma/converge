@@ -10,6 +10,16 @@ import { parseJsonResponse } from "@/src/lib/ai-prompt";
 import { isRateLimited } from "@/src/lib/rate-limit";
 import { priorities, trackers } from "@/src/lib/personal-ticket-options";
 
+function failureTags(error: unknown) {
+  const error_class = error instanceof TypeError ? "TypeError" : error instanceof Error ? "Error" : "unknown";
+  const timeout = error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name);
+  // Several adapters wrap the HTTP status and private response body in one Error.
+  const status = error && typeof error === "object" && "status" in error ? error.status
+    : error instanceof Error ? /^\w+ API error: ([45]\d{2})\b/.exec(error.message)?.[1] : undefined;
+  const status_class = timeout ? "timeout" : /^[45]\d{2}$/.test(String(status)) ? String(status)[0] + "xx" : "unknown";
+  return { error_class, status_class };
+}
+
 export async function POST(request: NextRequest) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return jsonError("Unauthorized", 401);
@@ -35,12 +45,12 @@ export async function POST(request: NextRequest) {
     const parsed = personalProposalSchema.safeParse(parseJsonResponse(result.content));
     if (!parsed.success) return jsonError("AI returned an invalid proposal", 502);
     return NextResponse.json(parsed.data);
-  } catch {
+  } catch (error) {
     // Provider errors can include request bodies, credentials or private ticket text.
     trackFailure({
       event: "personal.assistant.failed", metricName: "personal_assistant_failed",
       durationMetricName: "personal_assistant_duration", durationMs: Date.now() - started,
-      metricTags: { operation: daily ? "brief" : "suggest" }, error: new Error("AI provider unavailable"),
+      metricTags: { operation: daily ? "brief" : "suggest", ...failureTags(error) }, error: new Error("AI provider unavailable"),
     });
     return jsonError("AI provider unavailable", 503);
   }

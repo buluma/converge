@@ -132,6 +132,8 @@ export const personalQuerySchema = z.union([
   z.object({ parents: text }),
   z.object({
     rowsOnly: z.boolean().optional(),
+    offsets: z.array(z.number().int().nonnegative()).length(3).optional(),
+    monthOffset: z.number().int().min(-1200).max(1200).optional(),
     layout: z.enum(["List", "Kanban", "Calendar"]).optional(),
     today: z.string().date(), timeZone: personalTimeZoneSchema, page: z.number().int().positive(), pageSize: z.number().int().min(1).max(100),
     filters: z.object({

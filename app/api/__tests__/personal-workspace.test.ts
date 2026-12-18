@@ -11,6 +11,8 @@ import { PrismaClient } from "@/src/generated/prisma/client";
 const dir = mkdtempSync(join(tmpdir(), "personal-tickets-"));
 const url = "file:" + join(dir, "personal.db");
 const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url }) });
+vi.mock("@/src/lib/session", () => ({ getSessionUserId: async () => "owner" }));
+vi.mock("@/app/heimdall/personal-tickets-view", () => ({ PersonalTicketsView: vi.fn() }));
 vi.mock("@/src/lib/auth", () => ({ getAuthenticatedUserId: async () => "owner", requireCurrentUser: async () => ({ id: "owner" }) }));
 vi.mock("@/src/lib/telemetry", () => ({ trackFailure: vi.fn(), trackSuccess: vi.fn() }));
 vi.mock("@/src/lib/db", () => ({ get prisma() { return db; } }));
@@ -202,14 +204,21 @@ it("clears references on both local deletion paths so former children can have c
   }
 });
 
-it("returns all filtered planning cards regardless of the list page", async () => {
+it("pages all planning cards independently of the list page", async () => {
   const { POST: list } = await import("../issues/local/list/route");
   const { defaults } = await import("@/app/personal-tickets/tickets");
   for (const layout of ["Kanban", "Calendar"]) {
-    const result = await list(new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify({
-      layout, filters: { ...defaults, search: "Page fixture" }, today: "2026-12-17", timeZone: "UTC", page: 3, pageSize: 20,
-    }) }));
-    expect((await result.json()).rows).toHaveLength(105);
+    const subjects = new Set<string>();
+    for (let offset = 0; offset < 105; offset += 20) {
+      const result = await list(new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify({
+        offsets: [offset, 0, 0], layout, filters: { ...defaults, search: "Page fixture" }, today: "2026-12-17", timeZone: "UTC", page: 3, pageSize: 20,
+      }) }));
+      const data = await result.json();
+      expect(data.counts[0]).toBe(105);
+      expect(data.rows).toHaveLength(Math.min(20, 105 - offset));
+      for (const row of data.rows) subjects.add(row.subject);
+    }
+    expect(subjects.size).toBe(105);
   }
 });
 
@@ -228,10 +237,10 @@ it("records operation timings and reports provider outages without logging ticke
     event: "personal.workspace.succeeded", metricName: "personal_workspace_succeeded",
     durationMetricName: "personal_workspace_duration", durationMs: expect.any(Number),
   }));
-  chat.mockRejectedValueOnce(new Error("Private title"));
+  chat.mockRejectedValueOnce(new Error("OpenAI API error: 401 - Private title"));
   expect((await assistant([id], false)).status).toBe(503);
   expect(trackFailure).toHaveBeenLastCalledWith(expect.objectContaining({
-    event: "personal.assistant.failed", metricTags: { operation: "suggest" },
+    event: "personal.assistant.failed", metricTags: { operation: "suggest", error_class: "Error", status_class: "4xx" },
   }));
   expect(String(vi.mocked(trackFailure).mock.calls.at(-1)?.[0].error)).not.toContain("Private title");
 });
@@ -264,5 +273,30 @@ it("returns a retryable error instead of an empty inbox after a database timeout
       rowsOnly: true, filters: defaults, today: "2026-12-17", timeZone: "UTC", page: 1, pageSize: 20,
     }) }));
     expect(response.status).toBe(503);
+  } finally { read.mockRestore(); }
+});
+
+it("sorts blank priorities as Normal in both list loaders", async () => {
+  const { loadPersonalTickets } = await import("@/app/personal-tickets/queries");
+  const { defaults } = await import("@/app/personal-tickets/tickets");
+  const blank = await create("Rank blank");
+  const low = await create("Rank low");
+  await db.issue.update({ where: { id: blank }, data: { priority: "" } });
+  await db.issue.update({ where: { id: low }, data: { priority: "Low" } });
+  for (const rowsOnly of [false, true]) {
+    const page = await loadPersonalTickets("owner", {
+      rowsOnly, filters: { ...defaults, search: "Rank ", sort: "Priority" },
+      page: 1, pageSize: 20, today: "2026-12-17", timeZone: "UTC",
+    });
+    expect(page.rows.map(row => row.id)).toEqual([blank, low]);
+  }
+});
+
+it("renders an empty retryable dashboard on statement timeout", async () => {
+  const { PersonalTicketsDashboard } = await import("@/app/heimdall/personal-tickets-activity");
+  const read = vi.spyOn(db.issue, "findMany").mockRejectedValueOnce(new Error("statement timeout"));
+  try {
+    const dashboard = await PersonalTicketsDashboard();
+    expect(dashboard?.props.initial).toMatchObject({ rows: [], timedOut: true });
   } finally { read.mockRestore(); }
 });

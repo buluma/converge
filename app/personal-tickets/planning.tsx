@@ -1,31 +1,45 @@
-import { useState } from "react";
-import { isInProgressStatus } from "@/src/lib/issue-utils";
+import { calendarMonth, laneIndex } from "./pages";
 import { StatusControl, TicketTitle, type TicketActions } from "./ticket-list";
-import { isComplete, dueText, type Ticket } from "./tickets";
+import { dueText, type Ticket } from "./tickets";
 
-type Props = Pick<TicketActions, "today" | "edit" | "open"> & { tickets: Ticket[] };
+type Props = Pick<TicketActions, "today" | "edit" | "open"> & {
+  tickets: Ticket[];
+  counts: number[];
+  offsets: number[];
+  pageSize: number;
+  move: (lane: number, offset: number) => void;
+};
 
-export function Board({ tickets, today, edit, open }: Props) {
+function Pager({ index, counts, offsets, pageSize, move }: Props & { index: number }) {
+  const offset = offsets[index];
+  return <>
+    {offset > 0 && <button type="button" onClick={() => move(index, Math.max(0, offset - pageSize))}>Previous cards</button>}
+    {offset + pageSize < counts[index] && <button type="button" onClick={() => move(index, offset + pageSize)}>More cards</button>}
+  </>;
+}
+
+export function Board(props: Props) {
+  const { tickets, today, edit, open, counts } = props;
   const lanes = ["Open", "In Progress", "Completed"];
   return <div className="pt-board">
     {lanes.map((name, index) => {
-      const lane = tickets.filter(ticket => (isComplete(ticket) ? 2 : isInProgressStatus(ticket.statusName) ? 1 : 0) === index);
+      const lane = tickets.filter(ticket => laneIndex(ticket) === index);
       return <section key={name}>
-        <h2>{name} · {lane.length}</h2>
+        <h2>{name} · {counts[index]}</h2>
         {lane.map(ticket => <article key={ticket.id}>
           <small>L-{ticket.localIssueNumber} · {ticket.priority || "Normal"} · {dueText(ticket, today)}</small>
           <TicketTitle ticket={ticket} open={open} />
           <StatusControl ticket={ticket} edit={edit} />
         </article>)}
+        <Pager {...props} index={index} />
       </section>;
     })}
   </div>;
 }
 
-export function Calendar({ tickets, today, open }: Props) {
-  const [offset, setOffset] = useState(0);
-  const month = new Date(today + "T00:00:00Z");
-  month.setUTCMonth(month.getUTCMonth() + offset, 1);
+export function Calendar(props: Props & { offset: number; setOffset: (value: number) => void }) {
+  const { tickets, today, open, offset, setOffset } = props;
+  const month = calendarMonth(today, offset);
   const count = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0)).getUTCDate();
   const byDate = new Map<string, Ticket[]>();
   for (const ticket of tickets) {
@@ -36,9 +50,9 @@ export function Calendar({ tickets, today, open }: Props) {
   }
   return <>
     <div className="pt-line">
-      <button type="button" onClick={() => setOffset(offset - 1)}>Previous</button>
+      <button type="button" disabled={offset <= -1200} onClick={() => setOffset(offset - 1)}>Previous</button>
       <h2>{month.toLocaleString(undefined, { month: "long", year: "numeric", timeZone: "UTC" })}</h2>
-      <button type="button" onClick={() => setOffset(offset + 1)}>Next</button>
+      <button type="button" disabled={offset >= 1200} onClick={() => setOffset(offset + 1)}>Next</button>
       <button type="button" onClick={() => setOffset(0)}>Today</button>
     </div>
     <div className="pt-scroll"><div className="pt-calendar">
@@ -51,8 +65,9 @@ export function Calendar({ tickets, today, open }: Props) {
         </article>;
       })}
     </div></div>
-    {byDate.has("") && <details><summary>Unscheduled ({byDate.get("")?.length})</summary>
+    {(props.counts[0] > 0 || byDate.has("")) && <details><summary>Unscheduled ({props.counts[0] || byDate.get("")?.length})</summary>
       {byDate.get("")?.map(ticket => <TicketTitle key={ticket.id} ticket={ticket} open={open} />)}
+      <Pager {...props} index={0} />
     </details>}
   </>;
 }
