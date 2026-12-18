@@ -39,9 +39,9 @@ function deadline(days: number | null) {
   return days <= 14 ? "Due in 4–14 days" : "Due in 15+ days";
 }
 
-export async function getReportDetails(userId: string, where: Prisma.IssueWhereInput, start: Date, end: Date) {
+export async function getReportDetails(userId: string, where: Prisma.IssueWhereInput, start: Date, end: Date, formatter: Intl.DateTimeFormat) {
   // Compare calendar days, even when the local UTC offset changes between windows.
-  const today = day(new Date());
+  const today = formatter.format(new Date());
   const startKey = day(start);
   const endKey = day(end);
   const length = reportDayDifference(endKey, startKey) + 1;
@@ -60,7 +60,7 @@ export async function getReportDetails(userId: string, where: Prisma.IssueWhereI
   const lifetime = await localLifetimeHours(userId, where);
   const issues = rows.map(row => {
     const open = !isDoneStatus(row.statusName);
-    const { due, days, updated, age } = reportIssueDates(row, today);
+    const { due, days, updated, age } = reportIssueDates(row, today, formatter);
     const owner = row.assignedToName?.trim();
     return {
       id: row.id, number: row.redmineIssueId, localNumber: row.localIssueNumber, subject: row.subject,

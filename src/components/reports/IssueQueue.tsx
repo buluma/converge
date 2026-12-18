@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { hours, isOverEstimate } from "@/src/lib/report-hours";
 import { useState } from "react";
 import type { ReportData, ReportIssue } from "@/app/api/reports/details";
 
@@ -22,11 +23,16 @@ const columns = [
 type Column = typeof columns[number][0];
 const priorities = ["Immediate", "Urgent", "High", "Normal", "Low", "Unset"];
 
+function priorityRank(value: string) {
+  const rank = priorities.findIndex(priority => priority.toLowerCase() === value.toLowerCase());
+  return rank === -1 ? priorities.length : rank;
+}
+
 function compare(a: ReportIssue, b: ReportIssue, column: Column, descending: boolean) {
   const x = a[column];
   const y = b[column];
   if (x == null || y == null) return Number(x == null) - Number(y == null);
-  const result = column === "priority" ? priorities.indexOf(a.priority) - priorities.indexOf(b.priority)
+  const result = column === "priority" ? (priorityRank(a.priority) - priorityRank(b.priority) || a.priority.localeCompare(b.priority))
     : typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
   return descending ? -result : result;
 }
@@ -58,9 +64,9 @@ export function IssueQueue({ selection, clear }: { selection: Selection; clear?:
         <tbody>{rows.slice(0, limit).map(issue => <tr key={issue.id}>
           <td><IssueLink issue={issue} /></td><td>{issue.project}</td><td>{issue.assignee}</td><td>{issue.status}</td>
           <td>{issue.priority}</td><td className={issue.overdue ? "rq-risk" : ""}>{issue.due ?? "—"}</td>
-          <td>{issue.updated}</td><td>{issue.estimated == null ? "—" : issue.estimated + "h"}</td>
-          <td className={issue.estimated && (issue.spent ?? 0) > issue.estimated ? "rq-risk" : ""}>
-            {issue.spent == null ? "—" : issue.spent + "h"}</td>
+          <td>{issue.updated}</td><td>{issue.estimated == null ? "—" : hours(issue.estimated)}</td>
+          <td className={isOverEstimate(issue.spent, issue.estimated) ? "rq-risk" : ""}>
+            {issue.spent == null ? "—" : hours(issue.spent)}</td>
         </tr>)}</tbody>
       </table>
     </div>

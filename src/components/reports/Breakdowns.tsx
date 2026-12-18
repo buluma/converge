@@ -1,11 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ReportData, ReportIssue } from "@/app/api/reports/details";
+import { hours } from "@/src/lib/report-hours";
 import { useStoredString } from "@/src/hooks/useStoredPreference";
 import type { SelectIssues } from "./IssueQueue";
-
-export function hours(value: number) {
-  return Number(value.toFixed(2)) + "h";
-}
 
 type Group = { label: string; issues: ReportIssue[]; value?: number; tone?: string };
 
@@ -83,17 +80,24 @@ export function DailyChart({ data, time, select }: { data: ReportData; time?: bo
     <div className="rq-head"><h2>{title}</h2><small>{hover || "Select a day"}</small></div>
     <div className="rq-plot">
       <div><small>{format(max)}</small><small>0</small></div>
-      <div className="rq-days">{Array.from(points, ([date, point]) => {
-        const label = date + " · " + format(point.value);
-        return <button key={date} title={label} aria-label={label}
-          onMouseEnter={() => setHover(label)} onMouseLeave={() => setHover("")}
-          onFocus={() => setHover(label)} onBlur={() => setHover("")}
-          onClick={() => select(title + " · " + date, data.issues.filter(issue => point.ids.has(issue.id)))}>
-          <i style={{ height: (100 * point.value / max) + "%" }} />
-        </button>;
-      })}</div>
+      <div className="rq-chart-scroll">
+        <div className="rq-chart-content">
+          <div className="rq-days">{Array.from(points, ([date, point]) => {
+            const label = date + " · " + format(point.value);
+            return <button key={date} title={label} aria-label={label}
+              onMouseEnter={() => setHover(label)} onMouseLeave={() => setHover("")}
+              onFocus={() => setHover(label)} onBlur={() => setHover("")}
+              onClick={() => select(title + " · " + date, data.issues.filter(issue => point.ids.has(issue.id)))}>
+              <i style={{ height: (100 * point.value / max) + "%" }} />
+            </button>;
+          })}</div>
+          <div className="rq-axis">
+            <small>{data.period.start}</small>
+            {points.size > 1 && <small>{data.period.end}</small>}
+          </div>
+        </div>
+      </div>
     </div>
-    <div className="rq-axis"><small>{data.period.start}</small><small>{data.period.end}</small></div>
   </section>;
 }
 

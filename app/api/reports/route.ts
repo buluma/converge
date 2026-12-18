@@ -1,5 +1,7 @@
 import type { Prisma } from "@/src/generated/prisma/client";
 import { prisma } from "@/src/lib/db";
+import { personalTimeZoneSchema } from "@/src/lib/schemas";
+import { isOverEstimate } from "@/src/lib/report-hours";
 import { requireRedmineClient } from "@/src/lib/auth";
 import {
   endOfReportDay,
@@ -84,6 +86,9 @@ export async function GET(request: Request) {
       return Response.json({ error: "Invalid date range. 'from' must be before or equal to 'to'." }, { status: 400 });
     }
 
+    const zone = personalTimeZoneSchema.safeParse(searchParams.get("timeZone") ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (!zone.success) return Response.json({ error: "Invalid time zone." }, { status: 400 });
+    const formatter = new Intl.DateTimeFormat("sv-SE", { timeZone: zone.data });
     const detail = searchParams.get("detail") === "1";
     const project = searchParams.get("project")?.trim();
     const issueWhere: Prisma.IssueWhereInput = {
@@ -122,7 +127,7 @@ export async function GET(request: Request) {
 
     // The interactive report compares activity for the same current issue cohort.
     if (detail) {
-      return Response.json(await getReportDetails(user.id, issueWhere, windowStart, windowEnd));
+      return Response.json(await getReportDetails(user.id, issueWhere, windowStart, windowEnd, formatter));
     }
 
     const timeEntryWhere: Prisma.TimeEntryWhereInput = {
@@ -270,7 +275,7 @@ export async function GET(request: Request) {
       value: Number((t._sum.hours ?? 0).toFixed(1)),
     }));
 
-    const today = formatReportDateOnly(new Date());
+    const today = formatter.format(new Date());
 
     const dueBuckets = new Map<string, number>([
       ["Overdue", 0],
@@ -327,7 +332,7 @@ export async function GET(request: Request) {
       else progressBuckets.set("100%", (progressBuckets.get("100%") ?? 0) + 1);
 
       if (done) continue;
-      const { days: diffDays, age: staleDays } = reportIssueDates(issue, today);
+      const { days: diffDays, age: staleDays } = reportIssueDates(issue, today, formatter);
       const spent = lifetime.get(issue.id) ?? issue.spentHours ?? 0;
       if (diffDays === null) {
         dueBuckets.set("No due date", (dueBuckets.get("No due date") ?? 0) + 1);
@@ -363,7 +368,7 @@ export async function GET(request: Request) {
 
       if ((issue.estimatedHours ?? 0) > 0) estimatedOpenIssues += 1;
       if (spent > 0) spentOpenIssues += 1;
-      if ((issue.estimatedHours ?? 0) > 0 && spent > (issue.estimatedHours ?? 0)) {
+      if (isOverEstimate(spent, issue.estimatedHours)) {
         overspentOpenIssues += 1;
       }
     }

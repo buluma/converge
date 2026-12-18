@@ -3,7 +3,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ReportData } from "@/app/api/reports/details";
 import { ActivityFeed, IssueQueue, type Selection, type SelectIssues } from "@/src/components/reports/IssueQueue";
-import { BacklogHistory, Bars, DailyChart, hours, IssueBars, TimeBars } from "@/src/components/reports/Breakdowns";
+import { hours, isOverEstimate } from "@/src/lib/report-hours";
+import { BacklogHistory, Bars, DailyChart, IssueBars, TimeBars } from "@/src/components/reports/Breakdowns";
 import "./reports.css";
 
 const tabs = ["Overview", "Delivery", "Time & effort", "Activity"] as const;
@@ -69,6 +70,7 @@ export default function ReportsPage() {
       setLoading(true);
       setError(null);
       const params = new URLSearchParams({ detail: "1", days: String(appliedFilters.days) });
+      params.set("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
       for (const key of ["project", "assignees", "issueId", "from", "to"] as const) {
         if (appliedFilters[key].trim()) params.set(key, appliedFilters[key].trim());
       }
@@ -168,7 +170,7 @@ function ReportView({ data, tab, select, selection, clear, unfiltered }: {
   const done = issues.filter(i => !i.open);
   const overdue = open.filter(i => i.overdue);
   const estimated = open.filter(i => (i.estimated ?? 0) > 0);
-  const over = estimated.filter(i => (i.spent ?? 0) > i.estimated!);
+  const over = estimated.filter(i => isOverEstimate(i.spent, i.estimated));
   const missing = entries.filter(t => !t.author);
   const time = entries.reduce((sum, t) => sum + t.hours, 0);
   const activity = (title: string, events: { issueId: string }[]) => {

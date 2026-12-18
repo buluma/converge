@@ -49,13 +49,7 @@ export function catalogClosure(options: { name: string; isClosed?: boolean }[]) 
     : undefined;
 }
 
-// Older forms stored browser-local midnight. Workspace dates use UTC midnight as a date-only value.
-export function calendarDay(date: Date | null, timeZone: string) {
-  if (!date) return null;
-  const iso = date.toISOString();
-  if (iso.endsWith("T00:00:00.000Z")) return iso.slice(0, 10);
-  return new Intl.DateTimeFormat("sv-SE", { timeZone }).format(date);
-}
+export { calendarDay } from "@/src/lib/calendar-day";
 
 export function day(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);

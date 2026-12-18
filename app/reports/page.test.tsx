@@ -69,3 +69,49 @@ it("finds a mixed journal under either activity filter without duplicating it", 
     expect(screen.getAllByText("Reviewed")).toHaveLength(1);
   }
 });
+
+function queueReport() {
+  const issues = ["Zulu", "Immediate", "Alpha", "Low"].map((priority, index) => ({
+    id: String(index), number: index + 1, subject: "Task " + index, project: "Ops", open: true,
+    status: "New", assignee: "Sam", priority, updated: "2026-03-01", estimated: 0.3,
+    spent: index === 1 ? 0.31 : 0.1 + 0.2,
+  }));
+  const data = { userId: "test", today: "2026-03-31", issues, journals: [], entries: [],
+    period: { start: "2026-01-01", end: "2026-03-31", hours: 0, updates: 0, entries: 0 } };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => data }));
+  render(<ReportsPage />);
+}
+
+it("highlights only real overruns in the queue and both estimate views", async () => {
+  queueReport();
+  const table = await screen.findByRole("table");
+  expect(new URL(String(vi.mocked(fetch).mock.calls[0][0]), "http://localhost").searchParams.get("timeZone"))
+    .toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  expect(within(table).getAllByText("0.3h", { selector: "td" })).toHaveLength(7);
+  expect(table.querySelectorAll("td.rq-risk")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: /^Over estimate 1 / }));
+  expect(within(screen.getByRole("table")).getAllByRole("link")).toHaveLength(1);
+  fireEvent.click(screen.getByText("Time & effort"));
+  expect(screen.getByText("1 over estimate")).toBeTruthy();
+});
+
+it("sorts custom priority names after known priorities and reverses consistently", async () => {
+  queueReport();
+  const table = await screen.findByRole("table");
+  const order = () => within(table).getAllByRole("row").slice(1).map(row => row.children[4].textContent);
+  fireEvent.click(within(table).getByText("Priority"));
+  expect(order()).toEqual(["Immediate", "Low", "Alpha", "Zulu"]);
+  fireEvent.click(within(table).getByText("Priority ↑"));
+  expect(order()).toEqual(["Zulu", "Alpha", "Low", "Immediate"]);
+});
+
+it("keeps both endpoint labels in the scrolling daily chart with their bars", async () => {
+  queueReport();
+  fireEvent.click(await screen.findByText("Time & effort"));
+  const plot = screen.getByRole("button", { name: "2026-01-01 · 0h" }).closest(".rq-plot")!;
+  expect(plot.querySelector(".rq-axis")?.textContent).toContain("2026-03-31");
+  const scroll = plot.querySelector(".rq-chart-scroll")!;
+  expect(scroll.querySelectorAll("button")).toHaveLength(90);
+  expect(scroll.querySelector(".rq-axis")?.firstElementChild?.textContent).toBe("2026-01-01");
+  expect(scroll.querySelector(".rq-axis")?.lastElementChild?.textContent).toBe("2026-03-31");
+});

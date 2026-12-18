@@ -262,3 +262,40 @@ it("uses the same calendar dates for due and stale issues in both views across D
     vi.unstubAllEnvs();
   }
 });
+
+it("uses the browser day for legacy deadlines while preserving UTC date-only values", async () => {
+  vi.stubEnv("TZ", "UTC");
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-16T22:00:00Z"));
+    const { prisma } = await import("@/src/lib/db");
+    const { GET } = await import("@/app/api/reports/route");
+    const rows = ["2026-12-16T21:00:00Z", "2026-12-17T00:00:00Z"].map(due => ({
+      statusName: "New", updatedOnRemote: new Date(), dueDate: new Date(due),
+    }));
+    vi.mocked(prisma.issue.findMany).mockResolvedValueOnce(rows as never).mockResolvedValueOnce(rows as never);
+    const url = "http://localhost/api/reports?timeZone=Africa%2FNairobi";
+    const details = await (await GET(new Request(url + "&detail=1"))).json();
+    const summary = await (await GET(new Request(url))).json();
+    expect(details.today).toBe("2026-12-17");
+    for (const issue of details.issues) {
+      expect(issue).toMatchObject({ due: "2026-12-17", overdue: false, age: 0 });
+    }
+    expect(summary.trends.dueBuckets).toContainEqual({ name: "Due 0-3d", count: 2 });
+    expect((await GET(new Request("http://localhost/api/reports?timeZone=Invalid"))).status).toBe(400);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("distinguishes floating point noise from real overruns in the summary", async () => {
+  const { prisma } = await import("@/src/lib/db");
+  const { GET } = await import("@/app/api/reports/route");
+  const rows = [0.1 + 0.2, 0.31].map(spentHours => ({
+    statusName: "Open", updatedOnRemote: new Date(), estimatedHours: 0.3, spentHours,
+  }));
+  vi.mocked(prisma.issue.findMany).mockResolvedValueOnce(rows as never);
+  const summary = await (await GET(new Request("http://localhost/api/reports"))).json();
+  expect(summary.stats.overspentOpenIssues).toBe(1);
+});

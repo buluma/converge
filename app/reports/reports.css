@@ -90,13 +90,15 @@
 .rq a { color: var(--ink); text-decoration: none; }
 .rq-event { display: flex; gap: .5rem; justify-content: space-between; padding: 1rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .rq-event small { flex-shrink: 0; }
-.rq-plot { display: flex; gap: .8rem; height: 150px; }
-.rq-plot > div:first-child { display: flex; flex-direction: column; justify-content: space-between; }
-.rq-days { flex: 1; display: flex; gap: 2px; overflow-x: auto; border-block: 1px solid var(--line); }
-.rq-days button:not(.btn-primary) { flex: 1 0 5px; display: flex; align-items: end; padding: 0; }
+.rq-plot { display: flex; gap: .8rem; }
+.rq-plot > div:first-child { height: 150px; display: flex; flex-direction: column; justify-content: space-between; }
+.rq-chart-scroll { flex: 1; min-width: 0; overflow-x: auto; }
+.rq-chart-content { width: max-content; min-width: 100%; }
+.rq-days { height: 150px; display: flex; gap: 2px; border-block: 1px solid var(--line); }
+.rq-days button:not(.btn-primary) { flex: 1; min-width: 5px; display: flex; align-items: end; padding: 0; }
 .rq-days button:hover, .rq-days button:focus { background: var(--accent-soft); }
 .rq-days i { width: 100%; border-radius: 3px 3px 0 0; }
-.rq-axis { margin: .4rem 0 0 2rem; }
+.rq-axis { margin-top: .4rem; }
 .rq-history { max-height: 14rem; overflow-y: auto; }
 .rq-history > div { display: grid; align-items: center; grid-template-columns: 7rem 1fr 3rem; gap: 1rem; margin-top: .6rem; }
 .rq-history i { height: 6px; }

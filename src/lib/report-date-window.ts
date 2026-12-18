@@ -1,3 +1,5 @@
+import { calendarDay } from "./calendar-day";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function parseReportDateOnly(value: string | null): Date | null {
@@ -68,9 +70,13 @@ export function reportTimeRange(start: Date, end: Date) {
   return { gte, lt };
 }
 
-export function reportIssueDates(issue: { dueDate: Date | null; updatedOnRemote: Date }, today: string) {
-  const due = issue.dueDate ? formatUtcReportDateOnly(issue.dueDate) : null;
-  const updated = formatReportDateOnly(issue.updatedOnRemote);
+export function reportIssueDates(
+  issue: { dueDate: Date | null; updatedOnRemote: Date },
+  today: string,
+  formatter: Intl.DateTimeFormat,
+) {
+  const due = calendarDay(issue.dueDate, formatter);
+  const updated = formatter.format(issue.updatedOnRemote);
   return {
     due, updated,
     days: due ? reportDayDifference(due, today) : null,
