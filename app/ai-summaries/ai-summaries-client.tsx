@@ -709,7 +709,7 @@ export function AiSummariesClient({ summaries }: { summaries: AiSummaryData[] })
         }
 
         .filter-group select {
-          padding: 0.4rem 0.6rem;
+          padding-block: 0.4rem;
           border: 1px solid var(--border, #e5e7eb);
           border-radius: 4px;
           font-size: 0.8rem;

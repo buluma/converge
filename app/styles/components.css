@@ -894,6 +894,7 @@
 
 .shortcut-close {
   background: none;
+  color: inherit;
   border: none;
   font-size: 1.25rem;
   cursor: pointer;
