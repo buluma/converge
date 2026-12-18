@@ -115,7 +115,7 @@ export function IssueCreateModal({ isOpen, onClose, onCreated, statuses, priorit
 
   return (
     <>
-    <ModalDialog open={isOpen} onClose={onClose} labelledBy="create-issue-title" backdropClassName="modal-backdrop" dialogClassName="modal-content">
+    <ModalDialog open={isOpen} onClose={onClose} labelledBy="create-issue-title" backdropClassName="issue-create-backdrop" dialogClassName="issue-create-dialog">
         <div className="modal-header">
           <h2 id="create-issue-title">{t("createIssue.title")}</h2>
           <button type="button" className="close-btn" onClick={onClose} aria-label={t("common.close", "Close")}>✕</button>
@@ -198,8 +198,9 @@ export function IssueCreateModal({ isOpen, onClose, onCreated, statuses, priorit
         </form>
     </ModalDialog>
 
-      <style jsx>{`
-        .modal-backdrop {
+      {/* ModalDialog renders the backdrop and dialog, so scoped styles here would never match them. */}
+      <style jsx global>{`
+        .issue-create-backdrop {
           position: fixed;
           inset: 0;
           background: rgba(0, 0, 0, 0.4);
@@ -210,15 +211,21 @@ export function IssueCreateModal({ isOpen, onClose, onCreated, statuses, priorit
           padding: 1rem;
         }
 
-        .modal-content {
+        .issue-create-dialog {
           background: var(--card, #fff);
           border: 1px solid var(--line, #ddd);
           border-radius: var(--radius, 16px);
           width: min(600px, 100%);
           box-shadow: var(--shadow);
-          animation: scale-up 0.2s ease-out;
+          animation: issue-create-scale-up 0.2s ease-out;
         }
 
+        @keyframes issue-create-scale-up {
+          from { transform: scale(0.95); opacity: 0; }
+          to { transform: scale(1); opacity: 1; }
+        }
+      `}</style>
+      <style jsx>{`
         .modal-header {
           padding: 1.25rem 1.5rem;
           border-bottom: 1px solid var(--line);
@@ -268,11 +275,6 @@ export function IssueCreateModal({ isOpen, onClose, onCreated, statuses, priorit
           display: flex;
           justify-content: flex-end;
           gap: 0.75rem;
-        }
-
-        @keyframes scale-up {
-          from { transform: scale(0.95); opacity: 0; }
-          to { transform: scale(1); opacity: 1; }
         }
       `}</style>
     </>

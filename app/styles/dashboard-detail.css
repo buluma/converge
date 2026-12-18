@@ -393,6 +393,13 @@ textarea {
   z-index: 5;
 }
 
+/* Sticky cells must be opaque or columns scrolled under them show through.
+   Issue rows set their own backgrounds; the other tables (ops, users, audit
+   log, webhooks) sit on the page background. */
+.issues-table tr:not(.issue-row) > td:is(:first-child, :nth-child(2)) {
+  background: var(--bg);
+}
+
 .subject-meta {
   width: fit-content;
   border-radius: 999px;

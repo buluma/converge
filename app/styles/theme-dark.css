@@ -153,6 +153,11 @@
   color: var(--ink);
 }
 
+/* The light bar is #fafafa, which left light text on a near-white bar. */
+[data-theme="dark"] .chat-input-bar {
+  background: var(--surface-2);
+}
+
 /* .rt-form itself sits on --surface-2 (== --bg-soft), and the base
    dark-mode rule above puts every input's background on --card — those two
    are close enough in value that field borders disappear into the form
@@ -595,11 +600,13 @@
 
 /* Issue quick-peek side panel: liquid glass. First real use of the
    --glass-bg/--glass-blur tokens above — a translucent, blurred panel
-   over the page rather than a flat card, so the dashboard shows through. */
+   over the page rather than a flat card, so the dashboard shows through.
+   The panel sits inside the backdrop, so the backdrop must not have its own
+   backdrop-filter: that makes it the panel's backdrop root, and the panel's
+   blur then samples only the backdrop's dim fill while the dashboard shows
+   through barely blurred. */
 [data-theme="dark"] .peek-backdrop {
   background: rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
 }
 
 [data-theme="dark"] .peek-panel {
