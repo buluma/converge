@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "@/src/components/I18nProvider";
 import { PersonalTicketsView } from "@/app/heimdall/personal-tickets-view";
+import { useTicketPage } from "../use-ticket-page";
 import { ticketPage, type PageRequest } from "../pages";
 import { defaults, type Ticket } from "../tickets";
 
@@ -181,4 +182,43 @@ it("prefers Closed over Resolved for row completion", async () => {
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   const form = fetcher.mock.calls[0][1].body as FormData;
   expect(JSON.parse(String(form.get("command"))).changes.statusName).toBe("Closed");
+});
+
+it("windows due dates with a week of padding across year boundaries", () => {
+  const tickets = ["2026-12-24", "2026-12-25", "2027-01-15", "2027-02-07", "2027-02-08"]
+    .map((dueDate, i) => ({ ...rows[i], dueDate }));
+  const page = ticketPage(tickets, {
+    layout: "Calendar", monthOffset: 1, filters: defaults, today: "2026-12-31", timeZone: "UTC", page: 1, pageSize: 20,
+  });
+  expect(page.rows.map(row => row.dueDate).sort()).toEqual(["2026-12-25", "2027-01-15", "2027-02-07"]);
+});
+
+it("retries the initial dashboard timeout and restores the overview", async () => {
+  mountedRows = rows.slice(0, 3);
+  const initial = ticketPage([], { filters: defaults, today: "2026-12-17", timeZone: "UTC", page: 1, pageSize: 20 });
+  render(<I18nProvider><PersonalTicketsView initial={{ ...initial, timedOut: true }} userId="retry" initialNow={Date.now()} /></I18nProvider>);
+  fireEvent.click(screen.getByText("Retry"));
+  expect(await screen.findByText("Weekly support 2")).toBeInTheDocument();
+});
+
+it("pages each lane independently and keeps exact counts", () => {
+  const tickets = ["New", "In Progress", "Closed"].flatMap((statusName, index) =>
+    rows.slice(index * 3, index * 3 + 3).map(row => ({ ...row, statusName })));
+  const page = ticketPage(tickets, {
+    layout: "Kanban", offsets: [0, 2, 0], filters: defaults, today: "2026-12-17", timeZone: "UTC", page: 4, pageSize: 2,
+  });
+  expect(page.counts).toEqual([3, 3, 3]);
+  expect(page.rows.map(row => row.id)).toEqual(["ticket-0", "ticket-1", "ticket-5", "ticket-6", "ticket-7"]);
+});
+
+it("reuses date-only server results when the local day matches", () => {
+  const request = { filters: defaults, today: "2026-12-17", timeZone: "UTC", layout: "List", page: 1, pageSize: 20 };
+  const initial = ticketPage(rows, request);
+  const { result, rerender } = renderHook(({ timeZone, zoneSensitive }) =>
+    useTicketPage({ ...initial, zoneSensitive }, Date.parse("2026-12-17T12:00:00Z"), { ...request, timeZone }),
+  { initialProps: { timeZone: "UTC", zoneSensitive: false } });
+  rerender({ timeZone: "Asia/Tokyo", zoneSensitive: false });
+  expect(result.current.loading).toBe(false);
+  rerender({ timeZone: "Asia/Tokyo", zoneSensitive: true });
+  expect(result.current.loading).toBe(true);
 });

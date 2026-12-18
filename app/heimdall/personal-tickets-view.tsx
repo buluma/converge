@@ -32,6 +32,8 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
   const scope = "personal." + userId + ".";
   const [raw, store] = useStoredString(scope + "filters", "{}");
   const [layout, setLayout] = useStoredString(scope + "layout", "List");
+  const [offsets, setOffsets] = useState([0, 0, 0]);
+  const [monthOffset, setMonthOffset] = useState(0);
   const [density, setDensity] = useStoredString(scope + "density", "Compact");
   const [visible, setColumns] = useStoredStringSet(scope + "columns", columns, isColumn);
   const [pageNumber, setPage] = useStoredString(scope + "page", "1");
@@ -54,11 +56,17 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
     store(JSON.stringify({ ...filters, ...patch }));
     select([]);
     setPage("1");
+    setOffsets([0, 0, 0]);
   };
   const { data, loading, failed, retry } = useTicketPage(initial, initialNow, {
     filters, today, timeZone, layout, page: Math.max(1, Number(pageNumber) || 1), pageSize,
+    offsets: layout === "List" ? undefined : offsets, monthOffset: layout === "Calendar" ? monthOffset : undefined,
   });
   const { rows, total, maxPage, page, start, reminders, count } = data;
+  const planning = {
+    counts: data.counts, offsets, pageSize,
+    move: (lane: number, offset: number) => setOffsets(prev => prev.map((value, i) => i === lane ? offset : value)),
+  };
   const busy = saving || refreshing || opening;
   const selection = selected.map(row => row.id);
   const view = (name: View) => update({ view: filters.view === name ? "All" : name });
@@ -182,7 +190,7 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
       <section className="pt-toolbar">
         <div className="pt-line">
           {tabs.map(name => <button type="button" key={name} aria-pressed={filters.view === name} onClick={() => view(name)}>{name}</button>)}
-          <select aria-label="Layout" value={layout} onChange={event => { setLayout(event.target.value); select([]); }}>
+          <select aria-label="Layout" value={layout} onChange={event => { setLayout(event.target.value); setOffsets([0, 0, 0]); select([]); }}>
             <option>List</option><option>Kanban</option><option>Calendar</option>
           </select>
           {layout === "List" && <select aria-label="Density" value={density} onChange={event => setDensity(event.target.value)}>
@@ -211,8 +219,8 @@ export function PersonalTicketsView({ initial, userId, initialNow }: { initial: 
         {!total ? <div className="pt-empty">
           <h2>{count ? "No matching tickets" : t("personalTickets.noTickets")}</h2>
           <button type="button" onClick={count ? () => update(defaults) : create}>{count ? "Reset filters" : "Create a ticket"}</button>
-        </div> : layout === "Kanban" ? <Board tickets={rows} today={today} open={open} edit={edit} />
-          : layout === "Calendar" ? <Calendar tickets={rows} today={today} open={open} edit={edit} />
+        </div> : layout === "Kanban" ? <Board {...planning} tickets={rows} today={today} open={open} edit={edit} />
+          : layout === "Calendar" ? <Calendar {...planning} offset={monthOffset} setOffset={setMonthOffset} tickets={rows} today={today} open={open} edit={edit} />
           : <TicketList key={page} rows={rows} all={data.children} replies={data.replies} visible={visible} selected={selected} today={today} open={open}
             timeAgo={formatTimeAgo} edit={edit} subtask={subtask}
             toggle={ticket => select(selection.includes(ticket.id) ? selected.filter(row => row.id !== ticket.id) : [...selected, ticket])}

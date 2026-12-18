@@ -97,9 +97,14 @@ async function loadListRows(userId: string, request: PageRequest): Promise<ListR
 async function overview(userId: string, request: PageRequest) {
   const issues: Ticket[] = [];
   let after = "";
+  let zoneSensitive = false;
   for (;;) {
     const items = await batch(userId, after);
-    for (const item of items) issues.push(serialize(item, request.timeZone));
+    for (const item of items) {
+      // calendarDay preserves UTC midnight dates in every time zone.
+      zoneSensitive ||= [item.startDate, item.dueDate].some(date => date && date.getTime() % 86400000 !== 0);
+      issues.push(serialize(item, request.timeZone));
+    }
     if (items.length < 250) break;
     after = items[items.length - 1].id;
   }
@@ -108,7 +113,7 @@ async function overview(userId: string, request: PageRequest) {
     SELECT "id" FROM "Issue" WHERE "userId" = ${userId}
       AND LOWER("description") LIKE ${searchPattern(search)} ESCAPE '!'
   ` : [];
-  return ticketPage(issues, request, new Set(hits.map(row => row.id)));
+  return { ...ticketPage(issues, request, new Set(hits.map(row => row.id))), zoneSensitive };
 }
 
 export function loadPersonalTickets(userId: string, request: PageRequest & { rowsOnly?: false }): Promise<TicketPage>;

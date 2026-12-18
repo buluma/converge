@@ -32,7 +32,7 @@ export async function listIds(userId: string, { filters, today, page, pageSize, 
       OR 'l-' || CAST(i."localIssueNumber" AS TEXT) LIKE ${pattern} ESCAPE '!')`);
   }
   const order = sort === "Activity" ? Prisma.sql`i."updatedAt" DESC` : sort === "Priority"
-    ? Prisma.sql`CASE COALESCE(i.priority, 'Normal') WHEN 'Immediate' THEN 5 WHEN 'Urgent' THEN 4
+    ? Prisma.sql`CASE COALESCE(NULLIF(i.priority, ''), 'Normal') WHEN 'Immediate' THEN 5 WHEN 'Urgent' THEN 4
       WHEN 'High' THEN 3 WHEN 'Normal' THEN 2 WHEN 'Low' THEN 1 ELSE 0 END DESC, i."createdAt" DESC`
     : Prisma.sql`i."createdAt" DESC`;
   const from = Prisma.sql`FROM "Issue" i LEFT JOIN "PersonalPlan" p ON i.id = p."issueId"

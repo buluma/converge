@@ -6,14 +6,23 @@ const { mockFindMany, mockDelete } = vi.hoisted(() => ({
   mockDelete: vi.fn(),
 }));
 
+function encodePrivateKey(key: Buffer) {
+  return Buffer.concat([Buffer.alloc(32 - key.length), key]).toString("base64url");
+}
+
 function vapidKeys() {
   const ecdh = createECDH("prime256v1");
   ecdh.generateKeys();
   return {
     publicKey: ecdh.getPublicKey().toString("base64url"),
-    privateKey: ecdh.getPrivateKey().toString("base64url"),
+    privateKey: encodePrivateKey(ecdh.getPrivateKey()),
   };
 }
+
+it("encodes short private scalars at full VAPID width", () => {
+  const scalar = Buffer.alloc(31, 1);
+  expect(Buffer.from(encodePrivateKey(scalar), "base64url")).toEqual(Buffer.concat([Buffer.alloc(1), scalar]));
+});
 
 const keys = vapidKeys();
 
