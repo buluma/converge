@@ -1,6 +1,6 @@
 import { env } from "@/src/lib/env";
 import { getOllamaClient } from "@/src/lib/ollama";
-import type { ToolDefinition } from "@/src/lib/ai-tools";
+import type { LLMChatOptions } from "./types";
 import { trackWarn } from "@/src/lib/telemetry";
 import { checkCLIProxyAPIHealth, cliProxyAPIChat } from "@/src/lib/llm-provider/cliproxyapi";
 import { checkApertureHealth, apertureChat } from "@/src/lib/llm-provider/aperture";
@@ -74,12 +74,15 @@ export class LLMProviderManager {
     return status.models;
   }
 
-  async chat(messages: LLMChatMessage[], options: { stream?: boolean; temperature?: number; maxTokens?: number; tools?: ToolDefinition[] } = {}): Promise<LLMResponse> {
+  async chat(messages: LLMChatMessage[], options: LLMChatOptions = {}): Promise<LLMResponse> {
     const { stream = false, temperature = 0.7, maxTokens = 4096, tools } = options;
 
+    let emitted = false;
     try {
       if (this.provider === "cliproxyapi") {
-        return await cliProxyAPIChat(messages, { stream, temperature, maxTokens, tools });
+        return await cliProxyAPIChat(messages, { ...options, stream, temperature, maxTokens, tools,
+          onDelta: (text) => { emitted = true; options.onDelta?.(text); },
+        });
       } else if (this.provider === "ollama") {
         return await ollamaChat(this.ollama, messages, { stream, temperature, maxTokens, tools });
       } else if (this.provider === "openai") {
@@ -94,7 +97,7 @@ export class LLMProviderManager {
       throw new Error(`Unsupported provider: ${this.provider}`);
     } catch (error) {
       // Try Ollama as fallback if another provider fails
-      if (this.provider !== "ollama") {
+      if (this.provider !== "ollama" && !emitted && !options.signal?.aborted && options.allowFallback !== false) {
         trackWarn("llm.provider.fallback", { provider: this.provider, fallback: "ollama" });
         try {
           return await ollamaChat(this.ollama, messages, { stream, temperature, maxTokens, tools });

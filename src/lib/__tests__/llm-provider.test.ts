@@ -111,6 +111,21 @@ describe('LLM Provider', () => {
     fetchMock.mockRestore();
   });
 
+  it('does not use Ollama after streaming text or when fallback is disabled', async () => {
+    envState.llmProvider = 'cliproxyapi';
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    try {
+      const provider = new LLMProviderManager();
+      await expect(provider.chat([], { stream: true })).rejects.toThrow('Incomplete chat stream');
+      await expect(provider.chat([], { allowFallback: false })).rejects.toThrow('503');
+      expect(mockOllamaChat).not.toHaveBeenCalled();
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   describe('Provider Selection', () => {
     it('should use ollama when configured', async () => {
       manager = new LLMProviderManager();

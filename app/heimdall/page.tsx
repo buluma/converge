@@ -36,7 +36,7 @@ const ssrErrorWhere = {
   ],
 };
 
-export default async function HeimdallPage() {
+export default async function HeimdallPage({ searchParams }: { searchParams: Promise<{ event?: string }> }) {
   const userId = await getSessionUserId();
   if (!userId) {
     redirect("/");
@@ -44,6 +44,22 @@ export default async function HeimdallPage() {
 
   if (!(await hasPermission(userId, "ops:view"))) {
     redirect("/");
+  }
+
+  const event = (await searchParams).event;
+  const match = typeof event === "string" && /^(mbu|trace|ssr)-(\d{1,19})$/.exec(event);
+  if (match && BigInt(match[2]) <= BigInt("9223372036854775807")) {
+    const where = { id: BigInt(match[2]) };
+    const row = match[1] === "trace" ? await prisma.trace.findUnique({ where })
+      : match[1] === "ssr" ? await prisma.serverSideRulesLog.findUnique({ where })
+      : await prisma.mbuLog.findUnique({ where });
+    return <main className="dashboard"><section className="card">
+      <a href="/heimdall">Heimdall</a>
+      <h1>{event}</h1>
+      {row ? <><p>{row.createdAt.toISOString()} · {row.host} · {row.environment}</p>
+        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{"backtrace" in row ? row.backtrace : [row.scriptName, row.status, row.errorDescr].join("\n")}</pre>
+      </> : <p>Event unavailable</p>}
+    </section></main>;
   }
 
   const thirtyDaysAgo = new Date();

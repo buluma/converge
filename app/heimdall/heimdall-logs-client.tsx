@@ -152,6 +152,7 @@ export function HeimdallLogsClient({ type, logs }: HeimdallLogsClientProps) {
         </p>
       ) : (
         <VirtualizedLogList
+          type={type}
           logs={filteredLogs}
           expandedId={expandedId}
           onToggle={toggleExpand}
@@ -164,6 +165,7 @@ export function HeimdallLogsClient({ type, logs }: HeimdallLogsClientProps) {
 }
 
 interface VirtualizedLogListProps {
+  type: HeimdallLogsClientProps["type"];
   logs: LogEntry[];
   expandedId: string | null;
   onToggle: (id: string) => void;
@@ -172,6 +174,7 @@ interface VirtualizedLogListProps {
 }
 
 function VirtualizedLogList({
+  type,
   logs,
   expandedId,
   onToggle,
@@ -328,6 +331,7 @@ function VirtualizedLogList({
                 <span>
                   {t("heimdall.idPrefix")}{log.id}{t("heimdall.tracePrefix")}{log.traceId}
                 </span>
+                <a href={"/chat?event=" + type + "-" + log.id} onClick={e => e.stopPropagation()}>{t("chat.title")}</a>
                 <span>{log.host ? truncateHost(log.host) : log.environment}</span>
               </div>
             </article>

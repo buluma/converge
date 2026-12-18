@@ -298,6 +298,10 @@ model AiChatMessage {
   user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   issueId            String?
   issue              Issue?   @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  threadId           String?
+  chatDetails        Json?
+  actionState        String?
+  expiresAt          DateTime?
   role               String // "user" or "assistant"
   content            String
   model              String?
@@ -310,6 +314,7 @@ model AiChatMessage {
   evalDuration       BigInt?
   createdAt          DateTime @default(now())
 
+  @@index([userId, threadId, createdAt])
   @@index([userId, issueId])
   @@index([issueId, createdAt])
 }

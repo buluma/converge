@@ -507,6 +507,9 @@ export default function IssueDetailPage() {
             </div>
           </div>
           <div className="hero-actions issue-hero-actions">
+            {(issue.redmineIssueId || issue.localIssueNumber) && (
+              <Link className="secondary-button" href={"/chat?issue=" + (issue.redmineIssueId ?? "L-" + issue.localIssueNumber)}>{t("chat.title")}</Link>
+            )}
             {!editMode && issue.source !== "local" && (
               <button type="button" className={`favorite-btn ${isFavorited ? "favorited" : ""}`} onClick={toggleFavorite} title={isFavorited ? t("issues.actions.removeFromFavorites") : t("issues.actions.addToFavorites")}>
                 {isFavorited ? t("issues.actions.favorited") : t("issues.actions.favorite")}

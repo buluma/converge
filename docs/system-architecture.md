@@ -129,13 +129,12 @@ calls via `RedmineClient` after validation.
 
 ### 2. Confirmation Loop
 
-To prevent accidental data mutation, the system uses a two-step confirmation process:
+The assistant runs up to four rounds of tool calls with at most three calls per round. A final answer can follow the last lookup. Heimdall searches require `ops:view` and return event metadata and error categories. Raw trace bodies stay in Heimdall.
 
-1. **Selection:** The LLM proposes actions. The `/api/chat` route identifies "mutating" tools and returns them as `pendingToolCalls`.
-2. **Execution:** The client displays a **Confirmation Card**. Once the user clicks "Confirm", the client calls `/api/chat/execute-tools`, which performs
-   the actual Redmine update and returns a summary.
+1. The server stores proposed changes on the assistant message with a ten-minute expiry. The client displays a preview and sends only the message ID and decision.
+2. The server checks ownership, expiry and the Redmine connection. An atomic update claims the pending proposal before execution. The tool executor checks current role permissions for each operation. An interrupted claim cannot be replayed.
 
-Read-only tools (search, get issue) are **auto-executed** during the first step to provide immediate context to the model.
+CLIProxyAPI uses the configured chat model and streams text and tool arguments. The assistant records the actual provider, model, elapsed time and available token counts. Set `CHAT_OLLAMA_FALLBACK=false` to disable the default retry through Ollama. Aborted streams and streams that already emitted text do not retry through Ollama.
 
 ## Production Considerations
 

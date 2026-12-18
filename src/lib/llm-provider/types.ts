@@ -55,6 +55,9 @@ export interface LLMStatus {
 /** Shared chat options every provider's chat function accepts (not every field is used by every provider). */
 export interface LLMChatOptions {
   stream?: boolean;
+  signal?: AbortSignal;
+  onDelta?: (text: string) => void;
+  allowFallback?: boolean;
   temperature?: number;
   maxTokens?: number;
   tools?: ToolDefinition[];

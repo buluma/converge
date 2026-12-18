@@ -21,3 +21,51 @@ it('preserves messages when the locale changes', async () => {
   expect(screen.getByText('answer')).toBeInTheDocument();
   expect(screen.getByText(/fr:chat.welcomeTitle/)).toBeInTheDocument();
 });
+
+it('sends only the question, renders safe Markdown and links tickets outside code', async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: { content: '**Check** #123 and `#99` ![tracker](https://example.com/image)' } }) });
+  vi.stubGlobal('fetch', fetcher);
+  render(<ChatInterface />);
+  const editor = screen.getByRole('textbox');
+  expect(editor.tagName).toBe('TEXTAREA');
+  fireEvent.change(editor, { target: { value: 'my question' } });
+  fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true });
+  expect(fetcher).not.toHaveBeenCalled();
+  fireEvent.keyDown(editor, { key: 'Enter' });
+  expect(await screen.findByRole('link', { name: '#123' })).toHaveAttribute('href', '/issues/123');
+  expect(screen.getByText('Check').tagName).toBe('STRONG');
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(screen.queryByRole('link', { name: '#99' })).toBeNull();
+  expect(JSON.parse(fetcher.mock.calls[0][1].body).messages).toEqual([{ role: 'user', content: 'my question' }]);
+});
+
+it('keeps a proposal executing until the server acknowledges it and sends only the decision', async () => {
+  const message = {
+    id: 'proposal', role: 'assistant' as const, content: 'Review the change', actionState: 'pending',
+    details: { actions: [{ id: 'c', name: 'add_comment', arguments: { comment: 'body' }, ticket: { label: '#42' }, changes: [{ field: 'comment', after: 'body' }] }] }
+  };
+  let finish!: (response: Response) => void;
+  const fetcher = vi.fn().mockImplementation(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<ChatInterface initialMessages={[message]} />);
+  fireEvent.click(screen.getByRole('button', { name: 'en:chat.confirm' }));
+  expect(screen.getByText('en:chat.executing')).toBeInTheDocument();
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ id: 'proposal', decision: 'confirm' });
+  finish(Response.json({ message: { ...message, actionState: 'failed' } }));
+  expect(await screen.findByText('en:chat.failed')).toBeInTheDocument();
+  expect(screen.queryByText('en:chat.succeeded')).toBeNull();
+});
+
+it('stops a streaming request and restores the question', async () => {
+  vi.stubGlobal('fetch', vi.fn((_path, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(new Error('aborted')));
+  })));
+  render(<ChatInterface />);
+  const editor = screen.getByRole('textbox');
+  fireEvent.change(editor, { target: { value: 'stop this' } });
+  fireEvent.keyDown(editor, { key: 'Enter' });
+  fireEvent.click(screen.getByRole('button', { name: 'en:chat.stop' }));
+  await waitFor(() => expect(editor).toHaveValue('stop this'));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
