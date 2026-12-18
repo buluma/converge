@@ -701,7 +701,7 @@ button,
   border-radius: 12px;
   padding: 0.62rem 0.95rem;
   font-weight: 700;
-  color: #fff;
+  color: var(--on-accent, #fff);
   background: linear-gradient(145deg, var(--accent), var(--accent-strong));
   cursor: pointer;
   transition: transform 0.15s ease, filter 0.15s ease;
@@ -2378,12 +2378,8 @@ kbd {
     var(--bg);
 }
 
-/* .card, .metric-card, .report-card background: intentionally not set here —
-   theme-dark.css's "final pass" rule is the authoritative one for these
-   (imported last, same selectors) and leaves them transparent on purpose so
-   the constellation background shows through. This file's copy used to
-   duplicate that background and silently win by being the only declarer
-   left once theme-dark.css's was removed — don't re-add it here. */
+/* Dashboard card surfaces are defined in workspace.css. Keep status
+   tints on their individual components. */
 
 /* [data-theme="dark"] .report-list-row,
 [data-theme="dark"] .report-btn {

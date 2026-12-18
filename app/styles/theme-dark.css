@@ -1,28 +1,30 @@
 /* Final dark-theme pass. Imported last so it wins over legacy page CSS. */
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #141210;
-  --bg-soft: #1c1a17;
-  --ink: #e8e3da;
-  --ink-soft: #8a8278;
-  --card: #221f1b;
-  --line: #2e2a24;
-  --accent: #5aada9;
-  --accent-strong: #7dc8c5;
-  --accent-soft: #1a302e;
-  --signal: #d97d45;
-  --signal-soft: #2a1a0c;
-  --danger: #d96b6b;
+  --bg: #101317;
+  --bg-soft: #20272e;
+  --info: #93c6ff;
+  --ink: #edf2f6;
+  --ink-soft: #b3bfcb;
+  --card: #181d23;
+  --line: #35404b;
+  --accent: #72dece;
+  --on-accent: #062422;
+  --accent-strong: #96eee2;
+  --accent-soft: #163d3b;
+  --signal: var(--accent);
+  --signal-soft: var(--accent-soft);
+  --danger: #ff9898;
   --danger-soft: #2a1212;
-  --ok: #4bb87a;
+  --ok: #85deb0;
   --ok-soft: #102a1c;
   --warn: #c47c32;
   --warn-soft: #271a0c;
-  --warn-strong: #e09a50;
+  --warn-strong: #ffc17a;
   --shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
   --surface-1: var(--card);
   --surface-2: var(--bg-soft);
-  --surface-3: #2b2620;
+  --surface-3: #29333c;
   --text: var(--ink);
   --text-primary: var(--ink);
   --text-secondary: var(--ink-soft);
@@ -33,24 +35,17 @@
   --border-color: var(--line);
   --accent-light: var(--accent-soft);
   --error: var(--danger);
-  /* Liquid-glass tokens for the card family below: translucent + blurred
-     rather than fully transparent, so the constellation shows through while
-     text stays readable without a hard-edged card. */
-  /* --card and --bg are both near-black, so even at 55% mix the pixel
-     barely shifts — the glass effect read as invisible in practice.
-     Dropped further so the card reads as translucent by contrast with its
-     neighbors, not dependent on something detailed (like the constellation)
-     happening to sit behind it. */
+  /* The quick-peek panel uses glass over the opaque dashboard cards. */
   --glass-bg: color-mix(in srgb, var(--card) 32%, transparent);
   --glass-blur: 16px;
 }
 
 [data-theme="dark"] body {
-  background:
-    radial-gradient(circle at 8% 12%, rgba(90, 50, 20, 0.1) 0%, transparent 22%),
-    radial-gradient(circle at 85% 10%, rgba(20, 65, 70, 0.12) 0%, transparent 30%),
-    radial-gradient(circle at 76% 88%, rgba(65, 50, 20, 0.08) 0%, transparent 25%),
-    var(--bg);
+  background: var(--bg);
+}
+
+[data-theme="dark"] .app-nav {
+  background: var(--card);
 }
 
 [data-theme="dark"] .card,
@@ -125,7 +120,7 @@
 }
 
 [data-theme="dark"] .hero-actions {
-  background: rgba(28, 26, 23, 0.86);
+  background: var(--card);
   border-color: var(--line);
 }
 
@@ -166,7 +161,7 @@
 [data-theme="dark"] .rt-form select,
 [data-theme="dark"] .rt-form input,
 [data-theme="dark"] .rt-form textarea {
-  background: var(--bg) !important;
+  background-color: var(--bg) !important;
   border-color: var(--ink-soft);
 }
 
@@ -198,7 +193,7 @@
 }
 
 [data-theme="dark"] .issues-table th {
-  background: #24211d;
+  background: var(--surface-2);
   color: var(--accent-strong);
   border-color: var(--line);
 }
@@ -218,7 +213,7 @@
 
 [data-theme="dark"] .issue-row:hover,
 [data-theme="dark"] .issue-row:hover td {
-  background: #29251f;
+  background: var(--surface-3);
 }
 
 [data-theme="dark"] .issue-row.selected,
@@ -294,7 +289,7 @@
 }
 
 [data-theme="dark"] .collapsible-summary {
-  background: linear-gradient(180deg, #24211d, #1d1a17);
+  background: linear-gradient(180deg, var(--surface-2), var(--card));
   border-bottom-color: var(--line);
   color: var(--ink);
 }
@@ -391,12 +386,6 @@
   color: var(--ink-soft);
 }
 
-[data-theme="dark"] .auto-refresh-toggle.active {
-  background: var(--accent-soft) !important;
-  border-color: var(--accent) !important;
-  color: var(--accent-strong) !important;
-}
-
 [data-theme="dark"] .refresh-timer,
 [data-theme="dark"] .pagination-info,
 [data-theme="dark"] .confidence-label,
@@ -419,9 +408,9 @@
 }
 
 [data-theme="dark"] .reports-v2 {
-  --reports-chart-grid: #514a40;
-  --reports-chart-ring: #332f29;
-  --reports-track: #39342d;
+  --reports-chart-grid: var(--line);
+  --reports-chart-ring: var(--surface-3);
+  --reports-track: var(--surface-3);
   --reports-comment-bg: #17373a;
   --reports-comment-ink: #9ddce2;
   --reports-time-bg: #193627;
@@ -475,7 +464,7 @@
 }
 
 [data-theme="dark"] .reports-v2-loading .skeleton-line {
-  background: linear-gradient(90deg, #25211d 25%, #332e27 50%, #25211d 75%);
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%);
   background-size: 200% 100%;
 }
 
@@ -558,9 +547,18 @@
 [data-theme="dark"] .swagger-ui input,
 [data-theme="dark"] .swagger-ui textarea,
 [data-theme="dark"] .swagger-ui select {
-  background: var(--bg-soft) !important;
+  background-color: var(--bg-soft) !important;
   border-color: var(--line) !important;
   color: var(--ink) !important;
+}
+
+[data-theme="dark"] .swagger-ui .info .title,
+[data-theme="dark"] .swagger-ui .opblock .opblock-summary .opblock-summary-path {
+  color: var(--ink);
+}
+
+[data-theme="dark"] .swagger-ui .arrow {
+  fill: var(--ink);
 }
 
 [data-theme="dark"] .swagger-ui,
@@ -889,7 +887,7 @@
 
 [data-theme="dark"] .reports-v2 .wakatime-goal-track,
 [data-theme="dark"] .reports-v2 .wakatime-weekday-track {
-  background: #39342d;
+  background: var(--surface-3);
 }
 
 [data-theme="dark"] .reports-v2 .wakatime-weekday-label {

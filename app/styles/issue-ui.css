@@ -183,11 +183,11 @@
 .ai-stat-primary {
   background: linear-gradient(135deg, var(--accent) 0%, var(--accent-strong) 100%);
   border-color: var(--accent);
-  color: white;
+  color: var(--on-accent, #fff);
 }
 
 .ai-stat-primary .ai-stat-meta {
-  color: rgba(255,255,255,0.8);
+  color: inherit;
 }
 
 .ai-stat-icon {
@@ -211,7 +211,7 @@
 }
 
 .ai-stat-primary .ai-stat-label {
-  color: rgba(255,255,255,0.8);
+  color: inherit;
 }
 
 .ai-stat-meta {

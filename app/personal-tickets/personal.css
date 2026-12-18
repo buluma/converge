@@ -67,11 +67,11 @@
 .pt-scroll .pt-subject { width: 100%; min-width: 16rem; max-width: 0; }
 .personal a { color: var(--accent); font-weight: 600; }
 .personal .pt-results select { field-sizing: content; min-height: 1.75rem; padding: .18rem .38rem; max-width: 10rem; }
-.personal .pt-results select[data-done] { color: var(--info, #18549b); border-radius: 2rem; background: color-mix(in srgb, currentColor 10%, var(--card)); }
+.personal .pt-results select[data-done] { color: var(--info, #18549b); border-radius: 2rem; background-color: color-mix(in srgb, currentColor 10%, var(--card)); }
 .personal .pt-results select[data-done="true"] { color: var(--ok); }
 .personal .pt-results select[data-priority="High"] { color: var(--warn-strong); }
 .personal .pt-results select:is([data-priority="Urgent"], [data-priority="Immediate"]) { color: var(--danger); }
-.personal .pt-results select[data-priority], .personal .pt-scroll td:last-child select { border-color: transparent; background: transparent; }
+.personal .pt-results select[data-priority], .personal .pt-scroll td:last-child select { border-color: transparent; background-color: transparent; }
 .pt-scroll td:last-child select { margin-left: .4rem; }
 .personal option { color: var(--ink); background: var(--card); }
 .personal .pt-title button { display: flex; align-items: center; text-align: left; gap: .35rem; background: transparent; border: 0; font-weight: 600; min-height: 1.5rem; padding: 0; }

@@ -123,7 +123,7 @@
 
 .bulk-apply {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent, #fff);
   border: none;
 }
 
@@ -323,7 +323,7 @@
 
 .qa-button.primary {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent, #fff);
   border: none;
 }
 
@@ -351,7 +351,7 @@
 
 .filter-badge {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent, #fff);
   border-radius: 50%;
   padding: 0 0.4rem;
   font-size: 0.75rem;
@@ -405,7 +405,7 @@
 
 .filter-chip.active {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent, #fff);
   border-color: var(--accent);
 }
 
@@ -455,7 +455,7 @@
 
 .filter-apply {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent, #fff);
   border: none;
 }
 
@@ -558,7 +558,7 @@
 .tt-submit {
   padding: 0.5rem 1rem;
   background: var(--accent);
-  color: white;
+  color: var(--on-accent, #fff);
   border: none;
   border-radius: 4px;
   cursor: pointer;
@@ -894,6 +894,7 @@
 
 .shortcut-close {
   background: none;
+  color: inherit;
   border: none;
   font-size: 1.25rem;
   cursor: pointer;

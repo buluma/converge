@@ -1,25 +1,3 @@
-/* The queue uses opaque surfaces so pinned cells stay legible over scrolling rows. */
-[data-theme="dark"] body:has(.queue-dashboard) {
-  --bg: #101317;
-  --card: #181d23;
-  --surface-1: var(--card);
-  --surface-2: #20272e;
-  --surface-3: #29333c;
-  --line: #35404b;
-  --border: var(--line);
-  --ink: #edf2f6;
-  --text: var(--ink);
-  --ink-soft: #b3bfcb;
-  --text-soft: var(--ink-soft);
-  --accent: #72dece;
-  --accent-strong: #96eee2;
-  --accent-soft: #163d3b;
-  --danger: #ff9898;
-  --warn-strong: #ffc17a;
-  --ok: #85deb0;
-  --info: #93c6ff;
-  background: var(--bg);
-}
 body:has(.queue-dashboard) .main-content { overflow-x: clip; }
 body:has(.queue-dashboard) .global-notif-shell { position: absolute; }
 body:has(.queue-dashboard) .app-nav { background: var(--card); }

@@ -817,19 +817,9 @@ export function SlackMessagesClient({
           transition: all 0.15s ease;
         }
 
-        .refresh-button:hover:not(:disabled) {
-          background: var(--accent, #e63946);
-          color: white;
-        }
-
         .refresh-button:disabled {
           opacity: 0.6;
           cursor: not-allowed;
-        }
-
-        .refresh-button.loading {
-          background: var(--accent, #e63946);
-          color: white;
         }
 
         .refresh-button.loading svg {
@@ -1020,10 +1010,6 @@ export function SlackMessagesClient({
           font-weight: 500;
           color: var(--text-primary, #111827);
           cursor: pointer;
-          appearance: none;
-          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%236b7280' d='M3 4.5L6 7.5L9 4.5'/%3E%3C/svg%3E");
-          background-repeat: no-repeat;
-          background-position: right 0.5rem center;
           min-width: 120px;
         }
 

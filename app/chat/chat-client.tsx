@@ -665,7 +665,7 @@ export function ChatInterface() {
         .chat-input button {
           padding: 0.75rem 1.5rem;
           background: var(--accent);
-          color: white;
+          color: var(--on-accent, #fff);
           border: none;
           border-radius: 8px;
           font-weight: 600;
