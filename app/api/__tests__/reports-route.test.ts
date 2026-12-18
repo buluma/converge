@@ -202,7 +202,8 @@ it("checks interactive window and activity limits without returning partial tota
   const invalid = await request("2027-01-01");
   expect(invalid.status).toBe(400);
   expect(await invalid.json()).toEqual({ error: "Choose an activity period of 365 days or fewer." });
-  expect(mockTrackFailure).toHaveBeenLastCalledWith(expect.objectContaining({ metricTags: { status_class: "4xx" } }));
+  // Expected rejections stay logs and metrics; error level would also file a Sentry issue for every bad filter.
+  expect(mockTrackFailure).toHaveBeenLastCalledWith(expect.objectContaining({ level: "warn", metricTags: { status_class: "4xx" } }));
   expect((await request("2026-12-31")).status).toBe(200);
   mockTimeEntryFindMany.mockResolvedValueOnce(Array(10001).fill({ spentOn: new Date() }));
   const response = await request("2026-01-01");
@@ -427,5 +428,6 @@ it.each([
     error,
     metricName: "reports_fetch_failed",
     metricTags: { status_class: status === 401 ? "4xx" : "5xx" },
+    level: status === 401 ? "warn" : "error",
   });
 });

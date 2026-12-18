@@ -61,6 +61,8 @@ function reportFailure(error: unknown, status: 400 | 401 | 500 | 503) {
     error,
     metricName: "reports_fetch_failed",
     metricTags: { status_class: status >= 500 ? "5xx" : "4xx" },
+    // Bad filters and expired sessions are expected; only server faults should open Sentry issues.
+    level: status >= 500 ? "error" : "warn",
   });
 
   let message = "Unable to fetch report data";
