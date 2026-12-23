@@ -24,9 +24,9 @@ jobs:
     steps:
       # v7 split the autolabeler into its own action; the drafter ignores the
       # `autolabeler:` config on its own.
-      - uses: release-drafter/release-drafter/autolabeler@v7
+      - uses: release-drafter/release-drafter/autolabeler@v8
         if: github.event_name == 'pull_request'
-      - uses: release-drafter/release-drafter@v7
+      - uses: release-drafter/release-drafter@v8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
