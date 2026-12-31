@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useIssueEditDraft } from "@/src/hooks/useIssueEditDraft";
 import type { Issue } from "@/src/hooks/useIssueDetail";
@@ -119,6 +119,36 @@ describe("useIssueEditDraft", () => {
 
     expect(capturedUrl).toBe("/api/issues/local/issue-1");
     expect(onSuccess).toHaveBeenCalledWith("issues.messages.personalUpdated");
+  });
+
+  describe("local ticket dates", () => {
+    const originalTz = process.env.TZ;
+    afterEach(() => {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    });
+
+    it.each(["Africa/Nairobi", "America/New_York"])("keeps the same calendar day after an unchanged save in %s", async (zone) => {
+      process.env.TZ = zone;
+      expect(new Date("2026-09-20T00:00:00").getTimezoneOffset()).not.toBe(0);
+      const fetchMock = vi.spyOn(global, "fetch").mockResolvedValue(json({ issue: {} }));
+      const { result } = renderHook(() => useIssueEditDraft({
+        onSaved: vi.fn().mockResolvedValue(undefined), onSuccess: vi.fn(), onError: vi.fn(), t,
+      }));
+      const issue = baseIssue({
+        redmineIssueId: null, source: "local",
+        startDate: "2026-09-18T00:00:00.000Z", dueDate: "2026-09-20T00:00:00.000Z",
+      });
+      act(() => result.current.startEditMode(issue));
+
+      await act(async () => {
+        await result.current.saveEdit(issue);
+      });
+
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
+        startDate: "2026-09-18T00:00:00.000Z", dueDate: "2026-09-20T00:00:00.000Z",
+      });
+    });
   });
 
   it("reports the server error and keeps editing on a failed save", async () => {
