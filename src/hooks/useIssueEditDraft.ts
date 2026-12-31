@@ -82,10 +82,10 @@ export function useIssueEditDraft({ onSaved, onSuccess, onError, t }: Options): 
             statusId: issue.statusId,
             statusName: issue.statusName,
             dueDate: editDraft.dueDate
-              ? new Date(`${editDraft.dueDate}T00:00:00`).toISOString()
+              ? new Date(`${editDraft.dueDate}T00:00:00Z`).toISOString()
               : editDraft.dueDate === "" ? null : undefined,
             startDate: editDraft.startDate
-              ? new Date(`${editDraft.startDate}T00:00:00`).toISOString()
+              ? new Date(`${editDraft.startDate}T00:00:00Z`).toISOString()
               : editDraft.startDate === "" ? null : undefined,
             estimatedHours: editDraft.estimatedHours ? parseFloat(editDraft.estimatedHours) : undefined,
             doneRatio: issue.doneRatio ?? 0,
